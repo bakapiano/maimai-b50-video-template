@@ -9,10 +9,10 @@
     <a href="https://b50.bakapiano.com/">
       <img src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E5%B7%A5%E4%BD%9C%E5%8F%B0-b50.bakapiano.com-4f46e5?style=for-the-badge&logo=googlechrome&logoColor=white" alt="打开在线工作台" />
     </a>
-    <a href="https://b50.bakapiano.com/downloads/maimai-b50-video-studio-win64-setup.exe">
+    <a href="https://b50-static.bakapiano.com/downloads/maimai-b50-video-studio-win64-setup.exe">
       <img src="https://img.shields.io/badge/Windows-%E5%AE%89%E8%A3%85%E7%89%88_.exe-0078D6?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0yIDMuNUwxMC44IDIuM1YxMS4zSDJWMy41Wk0xMS45IDIuMUwyMiAwLjdWMTEuM0gxMS45VjIuMVpNMiAxMi40SDEwLjhWMjEuNUwyIDIwLjNWMTIuNFpNMTEuOSAxMi40SDIyVjIzTDExLjkgMjEuNlYxMi40WiIvPjwvc3ZnPg%3D%3D" alt="Windows 安装版 (.exe)" />
     </a>
-    <a href="https://b50.bakapiano.com/downloads/maimai-b50-video-studio-win64-portable.zip">
+    <a href="https://b50-static.bakapiano.com/downloads/maimai-b50-video-studio-win64-portable.zip">
       <img src="https://img.shields.io/badge/Windows-%E4%BE%BF%E6%90%BA%E7%89%88_.zip-334155?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyLjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI%2BPHBhdGggZD0iTTIxIDE1djRhMiAyIDAgMCAxLTIgMkg1YTIgMiAwIDAgMS0yLTJ2LTQiLz48cG9seWxpbmUgcG9pbnRzPSI3IDEwIDEyIDE1IDE3IDEwIi8%2BPGxpbmUgeDE9IjEyIiB5MT0iMTUiIHgyPSIxMiIgeTI9IjMiLz48L3N2Zz4%3D" alt="Windows 便携版 (.zip)" />
     </a>
   </p>
@@ -53,7 +53,7 @@
 ## 快速上手
 
 - **网页直用**：打开 **[https://b50.bakapiano.com/](https://b50.bakapiano.com/)**，登录 maimai score hub 同步成绩（或上传本地 `b50.json`），剪辑完成后点右上角「导出视频」。
-- **Windows 桌面端**：[下载安装版 (.exe)](https://b50.bakapiano.com/downloads/maimai-b50-video-studio-win64-setup.exe) / [下载便携版 (.zip)](https://b50.bakapiano.com/downloads/maimai-b50-video-studio-win64-portable.zip)（国际镜像见 [GitHub Releases](https://github.com/bakapiano/maimai-b50-video-template/releases/latest)）。
+- **Windows 桌面端**：[下载安装版 (.exe)](https://b50-static.bakapiano.com/downloads/maimai-b50-video-studio-win64-setup.exe) / [下载便携版 (.zip)](https://b50-static.bakapiano.com/downloads/maimai-b50-video-studio-win64-portable.zip)（国际镜像见 [GitHub Releases](https://github.com/bakapiano/maimai-b50-video-template/releases/latest)）。
 - **本地开发与 CLI**（需 Node.js 20+ 与 FFmpeg）：
 
 ```bash

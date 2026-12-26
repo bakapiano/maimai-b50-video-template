@@ -418,6 +418,9 @@ export class MainRenderer {
   private loadAssets(): void {
     this.sensorImageLoaded = false;
     this.sensorImage = new Image();
+    if (/^https?:\/\//i.test(this.sensorImagePath)) {
+      this.sensorImage.crossOrigin = "anonymous";
+    }
     this.sensorLoadPromise = new Promise<void>((resolve) => {
       if (!this.sensorImage) {
         resolve();

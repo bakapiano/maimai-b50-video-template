@@ -84,9 +84,9 @@ export {
 const GH_REPO_STORAGE = "msh_b50_gh_repo";
 
 const DESKTOP_SETUP_EXE_URL =
-  "https://b50.bakapiano.com/downloads/maimai-b50-video-studio-win64-setup.exe";
+  "https://b50-static.bakapiano.com/downloads/maimai-b50-video-studio-win64-setup.exe";
 const DESKTOP_PORTABLE_ZIP_URL =
-  "https://b50.bakapiano.com/downloads/maimai-b50-video-studio-win64-portable.zip";
+  "https://b50-static.bakapiano.com/downloads/maimai-b50-video-studio-win64-portable.zip";
 const DESKTOP_GITHUB_RELEASES_URL =
   "https://github.com/bakapiano/maimai-b50-video-template/releases/latest";
 
