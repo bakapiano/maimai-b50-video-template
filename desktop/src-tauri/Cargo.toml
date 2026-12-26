@@ -1,6 +1,6 @@
 [package]
 name = "maimai-b50-video-studio"
-version = "0.2.0"
+version = "0.2.1"
 description = "Lightweight Desktop WebView Shell for maimai B50 Video Studio (Zero GitHub Dependency)"
 authors = ["bakapiano"]
 edition = "2021"

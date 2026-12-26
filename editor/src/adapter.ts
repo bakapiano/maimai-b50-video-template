@@ -219,6 +219,16 @@ export interface CloudDownloadUrlResult {
   maxDownloads?: number;
 }
 
+export interface DesktopOAuthPollResult {
+  status: "pending" | "ready" | "not_found";
+  state?: string;
+  code?: string | null;
+  error?: string | null;
+  error_description?: string | null;
+  installation_id?: string | null;
+  setup_action?: string | null;
+}
+
 export interface StudioAdapter {
   readonly kind: StudioHostKind;
   readonly label: string;
@@ -268,6 +278,9 @@ export interface StudioAdapter {
     onError?: (message: string) => void,
   ): () => void;
   openLocalFolder(path?: string): Promise<{ ok: boolean; openedPath?: string }>;
+  openExternalUrl(url: string): Promise<void>;
+  registerDesktopOAuth(state: string): Promise<{ callbackUrl: string }>;
+  pollDesktopOAuth(state: string): Promise<DesktopOAuthPollResult>;
 }
 
 function trimTrailingSlash(url: string): string {
@@ -1051,6 +1064,45 @@ function createAdapter(config: {
       const json = (await res.json().catch(() => ({}))) as { ok?: boolean; openedPath?: string; error?: string };
       if (!res.ok) throw new Error(json.error || `打开目录失败 (HTTP ${res.status})`);
       return { ok: Boolean(json.ok), openedPath: json.openedPath };
+    },
+
+    async openExternalUrl(url: string): Promise<void> {
+      if (localBase) {
+        const res = await fetch(`${localBase}/open-external`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url }),
+        });
+        if (!res.ok) {
+          const json = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(json.error || `打开默认浏览器失败 (HTTP ${res.status})`);
+        }
+        return;
+      }
+      window.open(url, "_blank", "noopener,noreferrer");
+    },
+
+    async registerDesktopOAuth(state: string): Promise<{ callbackUrl: string }> {
+      if (!localBase) throw new Error("当前不在桌面版环境中");
+      const res = await fetch(`${localBase}/oauth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ state }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { callbackUrl?: string; error?: string };
+      if (!res.ok || !json.callbackUrl) {
+        throw new Error(json.error || `初始化桌面端授权回调失败 (HTTP ${res.status})`);
+      }
+      return { callbackUrl: json.callbackUrl };
+    },
+
+    async pollDesktopOAuth(state: string): Promise<DesktopOAuthPollResult> {
+      if (!localBase) return { status: "not_found" };
+      const res = await fetch(`${localBase}/oauth/poll?state=${encodeURIComponent(state)}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return { status: "not_found" };
+      return (await res.json()) as DesktopOAuthPollResult;
     },
   };
 }

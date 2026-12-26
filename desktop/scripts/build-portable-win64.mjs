@@ -20,7 +20,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const DESKTOP_DIR = resolve(__dirname, "..");
 const REPO_ROOT = resolve(DESKTOP_DIR, "..");
 
-const APP_VERSION = "0.2.0";
+const APP_VERSION = "0.2.1";
 const FFMPEG_SLIM_REPO = "bakapiano/maimai-b50-video-template";
 const FFMPEG_SLIM_RELEASE_TAG = "ffmpeg-slim-v3";
 const FFMPEG_SLIM_ASSET_NAME = "ffmpeg-slim-win64.exe";

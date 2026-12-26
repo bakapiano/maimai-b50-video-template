@@ -1,6 +1,6 @@
 {
   "name": "maimai-b50-video-studio-desktop",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "Lightweight Desktop WebView shell & local hardware-accelerated rendering bridge for maimai B50 Video Studio (zero GitHub dependency).",

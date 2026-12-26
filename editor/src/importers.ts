@@ -405,7 +405,130 @@ export function clearMshOAuthSession(): void {
   sessionStorage.removeItem(MSH_OAUTH_INTENT_KEY);
 }
 
-export async function startMshOAuthLogin(intent: MshOAuthIntent = "import"): Promise<void> {
+export const DESKTOP_OAUTH_EVENT = "b50-desktop-oauth-callback";
+
+export interface DesktopOAuthCallbackDetail {
+  provider: "msh" | "github";
+  code?: string | null;
+  state?: string | null;
+  redirectUri?: string;
+  error?: string | null;
+  errorDescription?: string | null;
+  installationId?: string | null;
+  setupAction?: string | null;
+}
+
+let activeDesktopOAuthPoller: { cancel: () => void } | null = null;
+
+function getInjectedDesktopApiBase(): string | null {
+  if (typeof window === "undefined") return null;
+  const api = (window as Window & { __B50_DESKTOP_API__?: { baseUrl?: string } }).__B50_DESKTOP_API__;
+  const base = api?.baseUrl?.trim();
+  return base ? base.replace(/\/+$/, "") : null;
+}
+
+export async function launchDesktopSystemBrowserOAuth(opts: {
+  provider: "msh" | "github";
+  state: string;
+  authorizeUrl: string;
+  redirectUri: string;
+  localApiBase?: string | null;
+}): Promise<void> {
+  const localBase = (opts.localApiBase || getInjectedDesktopApiBase() || "").replace(/\/+$/, "");
+  if (!localBase) {
+    throw new Error("未检测到桌面端本地服务");
+  }
+
+  activeDesktopOAuthPoller?.cancel();
+  activeDesktopOAuthPoller = null;
+
+  const regRes = await fetch(`${localBase}/oauth/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ state: opts.state }),
+  });
+  if (!regRes.ok) {
+    throw new Error(`初始化桌面端授权监听失败 (HTTP ${regRes.status})`);
+  }
+
+  const openRes = await fetch(`${localBase}/open-external`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url: opts.authorizeUrl }),
+  });
+  if (!openRes.ok) {
+    throw new Error(`无法调起系统默认浏览器 (HTTP ${openRes.status})`);
+  }
+
+  let cancelled = false;
+  let timer: number | null = null;
+  const deadline = Date.now() + 5 * 60 * 1000;
+  const poller = {
+    cancel: () => {
+      cancelled = true;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+    },
+  };
+  activeDesktopOAuthPoller = poller;
+
+  const tick = async () => {
+    if (cancelled) return;
+    if (Date.now() > deadline) {
+      poller.cancel();
+      if (activeDesktopOAuthPoller === poller) activeDesktopOAuthPoller = null;
+      return;
+    }
+    try {
+      const res = await fetch(`${localBase}/oauth/poll?state=${encodeURIComponent(opts.state)}`, {
+        cache: "no-store",
+      });
+      if (cancelled) return;
+      if (res.ok) {
+        const json = (await res.json()) as {
+          status?: string;
+          code?: string | null;
+          state?: string | null;
+          error?: string | null;
+          error_description?: string | null;
+          installation_id?: string | null;
+          setup_action?: string | null;
+        };
+        if (json.status === "ready") {
+          poller.cancel();
+          if (activeDesktopOAuthPoller === poller) activeDesktopOAuthPoller = null;
+          const detail: DesktopOAuthCallbackDetail = {
+            provider: opts.provider,
+            code: json.code ?? null,
+            state: json.state ?? opts.state,
+            redirectUri: opts.redirectUri,
+            error: json.error ?? null,
+            errorDescription: json.error_description ?? null,
+            installationId: json.installation_id ?? null,
+            setupAction: json.setup_action ?? null,
+          };
+          window.dispatchEvent(new CustomEvent(DESKTOP_OAUTH_EVENT, { detail }));
+          return;
+        }
+        if (json.status === "not_found") {
+          poller.cancel();
+          if (activeDesktopOAuthPoller === poller) activeDesktopOAuthPoller = null;
+          return;
+        }
+      }
+    } catch {
+      // ignore transient loopback poll error
+    }
+    if (!cancelled) {
+      timer = window.setTimeout(() => void tick(), 800);
+    }
+  };
+  timer = window.setTimeout(() => void tick(), 800);
+}
+
+export async function startMshOAuthLogin(intent: MshOAuthIntent = "import"): Promise<"external" | "redirect"> {
   if (!crypto?.subtle) {
     throw new Error("当前浏览器环境不支持 Web Crypto PKCE，请使用 HTTPS 或本地 localhost 访问。");
   }
@@ -430,7 +553,22 @@ export async function startMshOAuthLogin(intent: MshOAuthIntent = "import"): Pro
     code_challenge: challenge,
     code_challenge_method: "S256",
   });
-  window.location.href = `${MSH_OAUTH_BASE}/oauth/authorize?${params.toString()}`;
+  const authorizeUrl = `${MSH_OAUTH_BASE}/oauth/authorize?${params.toString()}`;
+
+  const desktopApiBase = getInjectedDesktopApiBase();
+  if (desktopApiBase) {
+    await launchDesktopSystemBrowserOAuth({
+      provider: "msh",
+      state,
+      authorizeUrl,
+      redirectUri,
+      localApiBase: desktopApiBase,
+    });
+    return "external";
+  }
+
+  window.location.href = authorizeUrl;
+  return "redirect";
 }
 
 export function mapMshOAuthB50ToB50Data(payload: MshOAuthB50Response): B50Data {

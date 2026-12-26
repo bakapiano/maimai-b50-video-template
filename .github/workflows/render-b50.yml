@@ -65,9 +65,6 @@ on:
         description: "Publish final MP4 to GitHub Release"
         type: boolean
         default: true
-  push:
-    paths:
-      - "data/b50.json"
 
 permissions:
   contents: write

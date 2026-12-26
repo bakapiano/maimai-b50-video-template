@@ -19,14 +19,20 @@ export function ImportModal({
   onImported: (data: B50Data, label: string) => void;
 }) {
   const [loading, setLoading] = useState(false);
+  const [statusMessage, setStatusMessage] = useState("");
   const [error, setError] = useState("");
   const baseUrl = import.meta.env.BASE_URL;
 
   const handleStartMshOAuth = async () => {
     setLoading(true);
     setError("");
+    setStatusMessage("");
     try {
-      await startMshOAuthLogin(isOnboarding ? "login" : "import");
+      const mode = await startMshOAuthLogin(isOnboarding ? "login" : "import");
+      if (mode === "external") {
+        setLoading(false);
+        setStatusMessage("已在默认浏览器中打开授权页面，完成登录后将自动同步回桌面端。");
+      }
     } catch (err) {
       setError((err as Error).message || String(err));
       setLoading(false);
@@ -245,6 +251,12 @@ export function ImportModal({
                 </label>
               </div>
             </>
+          )}
+
+          {statusMessage && (
+            <div className="rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-2 text-xs text-sky-700 dark:text-sky-300">
+              {statusMessage}
+            </div>
           )}
         </div>
       </DialogContent>

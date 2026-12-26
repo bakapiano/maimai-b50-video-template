@@ -39,7 +39,7 @@ import {
   type LocalRenderJobState,
   type StudioAdapter,
 } from "../adapter";
-import { startMshOAuthLogin } from "../importers";
+import { launchDesktopSystemBrowserOAuth, startMshOAuthLogin } from "../importers";
 import {
   GITHUB_APP_INSTALL_URL,
   buildGitHubOAuthUrl,
@@ -802,7 +802,11 @@ export function ExportPage({
   const handleStartCloudMshLogin = async () => {
     setCloudLoggingIn(true);
     try {
-      await startMshOAuthLogin("cloud");
+      const loginMode = await startMshOAuthLogin("cloud");
+      if (loginMode === "external") {
+        setCloudLoggingIn(false);
+        onNotify("已在默认浏览器中打开 maimai score hub 授权页，完成后将自动同步", "info");
+      }
     } catch (err) {
       setCloudLoggingIn(false);
       onNotify((err as Error).message || String(err), "error");
@@ -985,11 +989,34 @@ export function ExportPage({
   };
 
   // === GitHub OAuth & Actions ===
-  const handleStartGitHubOAuth = () => {
-    const state =
+  const handleStartGitHubOAuth = async () => {
+    const nonce =
       typeof crypto !== "undefined" && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        ? crypto.randomUUID().replace(/-/g, "")
+        : `${Date.now()}${Math.random().toString(36).slice(2)}`;
+
+    if (adapter.kind === "desktop") {
+      const localPort = window.location.port || "9075";
+      const state = `desktop.${localPort}.${nonce}`;
+      const redirectUri = "https://b50.bakapiano.com/";
+      sessionStorage.setItem(GH_OAUTH_STATE_KEY, state);
+      sessionStorage.setItem(GH_OAUTH_OPEN_EXPORT_KEY, "1");
+      try {
+        await launchDesktopSystemBrowserOAuth({
+          provider: "github",
+          state,
+          authorizeUrl: buildGitHubOAuthUrl(redirectUri, state),
+          redirectUri,
+          localApiBase: adapter.localApiBaseUrl,
+        });
+        onNotify("已在默认浏览器中打开 GitHub 登录页，完成后将自动同步回桌面端", "info");
+      } catch (err) {
+        onNotify((err as Error).message || String(err), "error");
+      }
+      return;
+    }
+
+    const state = nonce;
     sessionStorage.setItem(GH_OAUTH_STATE_KEY, state);
     sessionStorage.setItem(GH_OAUTH_OPEN_EXPORT_KEY, "1");
     const redirectUri = adapter.getOAuthRedirectUri();

@@ -59,11 +59,18 @@ class HttpError extends Error {
   }
 }
 
+const LOOPBACK_ORIGIN_RE = /^http:\/\/(127\.0\.0\.1|localhost)(:\d{1,5})?$/;
+
+function isAllowedCorsOrigin(origin: string | undefined): origin is string {
+  if (!origin) return false;
+  return ALLOWED_ORIGINS.has(origin) || LOOPBACK_ORIGIN_RE.test(origin);
+}
+
 function applyCors(req: IncomingMessage, res: ServerResponse, allowWildcard = false): void {
   const origin = req.headers.origin;
   if (allowWildcard) {
     res.setHeader("Access-Control-Allow-Origin", "*");
-  } else if (origin && ALLOWED_ORIGINS.has(origin)) {
+  } else if (isAllowedCorsOrigin(origin)) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Access-Control-Allow-Credentials", "true");
     res.setHeader("Vary", "Origin");

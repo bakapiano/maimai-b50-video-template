@@ -58,6 +58,62 @@ fn show_native_warning(title: &str, message: &str) {
     eprintln!("[{title}] {message}");
 }
 
+#[cfg(target_os = "windows")]
+fn open_in_default_browser(url: &str) {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut std::ffi::c_void,
+            lp_operation: *const u16,
+            lp_file: *const u16,
+            lp_parameters: *const u16,
+            lp_directory: *const u16,
+            n_show_cmd: i32,
+        ) -> isize;
+    }
+
+    let to_wide = |s: &str| -> Vec<u16> {
+        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+    };
+    let op = to_wide("open");
+    let target = to_wide(url);
+    const SW_SHOWNORMAL: i32 = 1;
+    unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            op.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn open_in_default_browser(url: &str) {
+    let _ = Command::new("open").arg(url).spawn();
+}
+
+#[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+fn open_in_default_browser(url: &str) {
+    let _ = Command::new("xdg-open").arg(url).spawn();
+}
+
+fn is_internal_webview_url(url: &Url) -> bool {
+    match url.scheme() {
+        "tauri" | "about" | "blob" | "data" => true,
+        "http" | "https" => matches!(
+            url.host_str(),
+            Some("127.0.0.1") | Some("localhost") | Some("tauri.localhost")
+        ),
+        _ => false,
+    }
+}
+
 fn desktop_log_path() -> PathBuf {
     std::env::temp_dir().join("maimai-b50-studio-desktop.log")
 }
@@ -571,7 +627,25 @@ pub fn run() {
                 .inner_size(1440.0, 920.0)
                 .min_inner_size(1024.0, 680.0)
                 .resizable(true)
-                .center();
+                .center()
+                .on_navigation(|url| {
+                    if is_internal_webview_url(url) {
+                        true
+                    } else {
+                        if matches!(url.scheme(), "http" | "https") {
+                            log_line(&format!("Opening external navigation in system browser: {url}"));
+                            open_in_default_browser(url.as_str());
+                        }
+                        false
+                    }
+                })
+                .on_new_window(|url, _features| {
+                    if matches!(url.scheme(), "http" | "https") {
+                        log_line(&format!("Opening new-window URL in system browser: {url}"));
+                        open_in_default_browser(url.as_str());
+                    }
+                    tauri::webview::NewWindowResponse::Deny
+                });
 
             if let Some(script) = init_script {
                 builder = builder.initialization_script(&script);

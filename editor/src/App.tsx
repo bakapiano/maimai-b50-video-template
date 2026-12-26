@@ -55,6 +55,7 @@ import { Switch } from "./components/ui/switch";
 import { ToastBar, type ToastMessage, type ToastTone } from "./components/ui/toast-bar";
 import type { GitHubUser } from "./github-api";
 import {
+  DESKTOP_OAUTH_EVENT,
   MSH_CLOUD_SESSION_KEY,
   MSH_OAUTH_INTENT_KEY,
   MSH_OAUTH_STATE_KEY,
@@ -63,6 +64,7 @@ import {
   exchangeMshOAuthCode,
   fetchMshOAuthB50,
   importFromUrl,
+  type DesktopOAuthCallbackDetail,
   normalizeB50Json,
   smartMergeB50,
   startMshOAuthLogin,
@@ -713,9 +715,15 @@ export default function App() {
   }, [adapter, notify]);
 
   const handleSyncLatestB50 = useCallback(() => {
-    void startMshOAuthLogin("sync").catch((err) => {
-      notify((err as Error).message || String(err), "error");
-    });
+    void startMshOAuthLogin("sync")
+      .then((mode) => {
+        if (mode === "external") {
+          notify("已在默认浏览器中打开 maimai score hub 授权页，完成后将自动同步", "info");
+        }
+      })
+      .catch((err) => {
+        notify((err as Error).message || String(err), "error");
+      });
   }, [notify]);
 
   const handleResolveConflictLoadCloud = useCallback(() => {
@@ -740,20 +748,10 @@ export default function App() {
     }
   }, [pushDraftToCloudNow, notify]);
 
-  // Handle OAuth `?code=...` / `?error=...` callbacks on page load:
-  // Disambiguate maimai score hub PKCE OAuth FIRST before falling through to GitHub OAuth.
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const code = params.get("code");
-    const oauthError = params.get("error");
-    const hasMshPending = Boolean(sessionStorage.getItem(MSH_OAUTH_STATE_KEY));
-
-    if (hasMshPending && (code || oauthError)) {
-      const returnedState = params.get("state");
+  const processMshOAuthCallback = useCallback(
+    (code: string | null, returnedState: string | null, oauthError: string | null, oauthErrorDesc: string | null) => {
       const rawIntent = sessionStorage.getItem(MSH_OAUTH_INTENT_KEY);
       const isCloudIntent = rawIntent === "cloud";
-      const cleanUrl = `${window.location.origin}${window.location.pathname}`;
-      window.history.replaceState({}, "", cleanUrl);
 
       if (oauthError) {
         clearMshOAuthSession();
@@ -761,126 +759,71 @@ export default function App() {
         const msg =
           oauthError === "access_denied"
             ? "已取消 maimai score hub 授权"
-            : `maimai score hub 授权失败: ${params.get("error_description") || oauthError}`;
+            : `maimai score hub 授权失败: ${oauthErrorDesc || oauthError}`;
         setSaveStatus(msg);
         notify(msg, "error");
         return;
       }
 
-      if (code) {
-        oauthCallbackInFlightRef.current = true;
-        if (isCloudIntent) {
-          setExportInitialView("cloud");
-          setShowExport(true);
-          setCloudAuthLoading(true);
-          setSaveStatus("正在登录云端渲染服务...");
-        } else if (rawIntent === "sync") {
-          setSaveStatus("正在同步主站最新 B50 成绩...");
-        } else {
-          setSaveStatus("正在登录 maimai score hub 并同步数据...");
-        }
+      if (!code) return;
 
-        exchangeMshOAuthCode(code, returnedState)
-          .then(async ({ accessToken, intent }) => {
-            // Exchange MSH token for independent 30-day B50 Studio BFF HS256 JWT
-            let sessionToken = "";
-            let signedUser: CloudAuthUser | null = null;
-            try {
-              const session = await adapter.exchangeCloudSession(accessToken);
-              sessionToken = session.token;
-              signedUser = session.user;
-              localStorage.setItem(MSH_CLOUD_SESSION_KEY, session.token);
-              setCloudToken(session.token);
-              setCloudUser(session.user);
-            } catch (sessionErr) {
-              if (intent === "cloud") {
-                throw sessionErr;
-              }
-            }
+      oauthCallbackInFlightRef.current = true;
+      if (isCloudIntent) {
+        setExportInitialView("cloud");
+        setShowExport(true);
+        setCloudAuthLoading(true);
+        setSaveStatus("正在登录云端渲染服务...");
+      } else if (rawIntent === "sync") {
+        setSaveStatus("正在同步主站最新 B50 成绩...");
+      } else {
+        setSaveStatus("正在登录 maimai score hub 并同步数据...");
+      }
 
-            const userName = signedUser?.displayName || signedUser?.username || "maimai score hub";
-
+      exchangeMshOAuthCode(code, returnedState)
+        .then(async ({ accessToken, intent }) => {
+          // Exchange MSH token for independent 30-day B50 Studio BFF HS256 JWT
+          let sessionToken = "";
+          let signedUser: CloudAuthUser | null = null;
+          try {
+            const session = await adapter.exchangeCloudSession(accessToken);
+            sessionToken = session.token;
+            signedUser = session.user;
+            localStorage.setItem(MSH_CLOUD_SESSION_KEY, session.token);
+            setCloudToken(session.token);
+            setCloudUser(session.user);
+          } catch (sessionErr) {
             if (intent === "cloud") {
-              setSaveStatus(`已登录云端渲染：${userName}`);
-              notify(`已登录 maimai score hub（${userName}）`, "success");
-              return;
+              throw sessionErr;
             }
+          }
 
-            if (intent === "login" && sessionToken) {
-              const draft = await adapter.getCloudDraft(sessionToken).catch(() => null);
-              if (draft?.exists && draft.b50) {
-                applyCloudDraftToWorkspace(draft.b50, draft.version, draft.updatedAt);
-                const msg = `已登录并恢复云端草稿（${userName}）`;
-                setSaveStatus(msg);
-                notify(msg, "success");
-                markOnboardingSeen();
-                scheduleTourIfNeeded(false);
-                return;
-              }
+          setShowImport(false);
+          setIsOnboardingImport(false);
 
-              const { data: fresh, label } = await fetchMshOAuthB50(accessToken);
-              const localDraft = loadSavedDraftSync();
-              const finalData = localDraft ? smartMergeB50(localDraft, fresh).merged : fresh;
-              suppressNextCloudSaveRef.current = true;
-              setData(finalData);
-              setSelectedSlideId(null);
-              setSelectedKey("");
-              try {
-                localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(finalData));
-              } catch {
-                // ignore
-              }
-              await pushDraftToCloudNow(finalData, { tokenOverride: sessionToken, force: true });
-              const okMsg = `已登录并导入 ${label} 的 B50 成绩`;
-              setSaveStatus(okMsg);
-              notify(okMsg, "success");
+          const userName = signedUser?.displayName || signedUser?.username || "maimai score hub";
+
+          if (intent === "cloud") {
+            setSaveStatus(`已登录云端渲染：${userName}`);
+            notify(`已登录 maimai score hub（${userName}）`, "success");
+            return;
+          }
+
+          if (intent === "login" && sessionToken) {
+            const draft = await adapter.getCloudDraft(sessionToken).catch(() => null);
+            if (draft?.exists && draft.b50) {
+              applyCloudDraftToWorkspace(draft.b50, draft.version, draft.updatedAt);
+              const msg = `已登录并恢复云端草稿（${userName}）`;
+              setSaveStatus(msg);
+              notify(msg, "success");
               markOnboardingSeen();
               scheduleTourIfNeeded(false);
               return;
             }
 
-            if (intent === "sync") {
-              const { data: fresh } = await fetchMshOAuthB50(accessToken);
-              let baseData = latestDataRef.current ?? loadSavedDraftSync();
-              if (!baseData && sessionToken) {
-                const remote = await adapter.getCloudDraft(sessionToken).catch(() => null);
-                if (remote?.exists && remote.b50) {
-                  baseData = normalizeB50Json(remote.b50);
-                  cloudDraftVersionRef.current = remote.version;
-                }
-              }
-              const { merged, stats } = baseData
-                ? smartMergeB50(baseData, fresh)
-                : {
-                    merged: fresh,
-                    stats: { matchedSongs: 0, customizedPreserved: 0, addedSongs: fresh.b35.length + fresh.b15.length, removedSongs: 0 },
-                  };
-              suppressNextCloudSaveRef.current = true;
-              setData(merged);
-              setSelectedSlideId(null);
-              setSelectedKey("");
-              try {
-                localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(merged));
-              } catch {
-                // ignore
-              }
-              if (sessionToken) {
-                await pushDraftToCloudNow(merged, { tokenOverride: sessionToken });
-              }
-              const okMsg =
-                stats.customizedPreserved > 0
-                  ? `已同步最新 B50（保留 ${stats.customizedPreserved} 首单曲微调，新增 ${stats.addedSongs} 首）`
-                  : `已同步最新 B50（更新 ${stats.matchedSongs} 首，新增 ${stats.addedSongs} 首）`;
-              setSaveStatus(okMsg);
-              notify(okMsg, "success");
-              return;
-            }
-
-            // Standard import intent
-            const { data: imported, label } = await fetchMshOAuthB50(accessToken);
-            const existingSaved = loadSavedDraftSync();
-            const finalData = existingSaved ? smartMergeB50(existingSaved, imported).merged : imported;
-            suppressNextCloudSaveRef.current = Boolean(sessionToken);
+            const { data: fresh, label } = await fetchMshOAuthB50(accessToken);
+            const localDraft = loadSavedDraftSync();
+            const finalData = localDraft ? smartMergeB50(localDraft, fresh).merged : fresh;
+            suppressNextCloudSaveRef.current = true;
             setData(finalData);
             setSelectedSlideId(null);
             setSelectedKey("");
@@ -889,26 +832,229 @@ export default function App() {
             } catch {
               // ignore
             }
-            if (sessionToken) {
-              await pushDraftToCloudNow(finalData, { tokenOverride: sessionToken, force: true });
-            }
-            const okMsg = `已从 maimai score hub 导入 ${label} 的 B50 成绩`;
+            await pushDraftToCloudNow(finalData, { tokenOverride: sessionToken, force: true });
+            const okMsg = `已登录并导入 ${label} 的 B50 成绩`;
             setSaveStatus(okMsg);
             notify(okMsg, "success");
             markOnboardingSeen();
             scheduleTourIfNeeded(false);
-          })
-          .catch((err) => {
-            const errMsg = (err as Error).message || String(err);
-            setSaveStatus(errMsg);
-            notify(errMsg, "error");
-          })
-          .finally(() => {
-            oauthCallbackInFlightRef.current = false;
-            if (isCloudIntent) setCloudAuthLoading(false);
-          });
+            return;
+          }
+
+          if (intent === "sync") {
+            const { data: fresh } = await fetchMshOAuthB50(accessToken);
+            let baseData = latestDataRef.current ?? loadSavedDraftSync();
+            if (!baseData && sessionToken) {
+              const remote = await adapter.getCloudDraft(sessionToken).catch(() => null);
+              if (remote?.exists && remote.b50) {
+                baseData = normalizeB50Json(remote.b50);
+                cloudDraftVersionRef.current = remote.version;
+              }
+            }
+            const { merged, stats } = baseData
+              ? smartMergeB50(baseData, fresh)
+              : {
+                  merged: fresh,
+                  stats: { matchedSongs: 0, customizedPreserved: 0, addedSongs: fresh.b35.length + fresh.b15.length, removedSongs: 0 },
+                };
+            suppressNextCloudSaveRef.current = true;
+            setData(merged);
+            setSelectedSlideId(null);
+            setSelectedKey("");
+            try {
+              localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(merged));
+            } catch {
+              // ignore
+            }
+            if (sessionToken) {
+              await pushDraftToCloudNow(merged, { tokenOverride: sessionToken });
+            }
+            const okMsg =
+              stats.customizedPreserved > 0
+                ? `已同步最新 B50（保留 ${stats.customizedPreserved} 首单曲微调，新增 ${stats.addedSongs} 首）`
+                : `已同步最新 B50（更新 ${stats.matchedSongs} 首，新增 ${stats.addedSongs} 首）`;
+            setSaveStatus(okMsg);
+            notify(okMsg, "success");
+            return;
+          }
+
+          // Standard import intent
+          const { data: imported, label } = await fetchMshOAuthB50(accessToken);
+          const existingSaved = loadSavedDraftSync();
+          const finalData = existingSaved ? smartMergeB50(existingSaved, imported).merged : imported;
+          suppressNextCloudSaveRef.current = Boolean(sessionToken);
+          setData(finalData);
+          setSelectedSlideId(null);
+          setSelectedKey("");
+          try {
+            localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(finalData));
+          } catch {
+            // ignore
+          }
+          if (sessionToken) {
+            await pushDraftToCloudNow(finalData, { tokenOverride: sessionToken, force: true });
+          }
+          const okMsg = `已从 maimai score hub 导入 ${label} 的 B50 成绩`;
+          setSaveStatus(okMsg);
+          notify(okMsg, "success");
+          markOnboardingSeen();
+          scheduleTourIfNeeded(false);
+        })
+        .catch((err) => {
+          const errMsg = (err as Error).message || String(err);
+          setSaveStatus(errMsg);
+          notify(errMsg, "error");
+        })
+        .finally(() => {
+          oauthCallbackInFlightRef.current = false;
+          if (isCloudIntent) setCloudAuthLoading(false);
+        });
+    },
+    [adapter, applyCloudDraftToWorkspace, markOnboardingSeen, notify, pushDraftToCloudNow, scheduleTourIfNeeded],
+  );
+
+  const processGitHubOAuthCallback = useCallback(
+    (opts: {
+      code: string | null;
+      returnedState: string | null;
+      redirectUri: string;
+      isGhInstallReturn: boolean;
+      error?: string | null;
+      errorDescription?: string | null;
+    }) => {
+      const expectedState = sessionStorage.getItem(GH_OAUTH_STATE_KEY);
+      sessionStorage.removeItem(GH_OAUTH_STATE_KEY);
+      const shouldOpenExport =
+        opts.isGhInstallReturn || sessionStorage.getItem(GH_OAUTH_OPEN_EXPORT_KEY) === "1";
+      sessionStorage.removeItem(GH_OAUTH_OPEN_EXPORT_KEY);
+
+      if (shouldOpenExport) {
+        setExportInitialView("github");
+        setShowExport(true);
+      }
+
+      if (opts.error) {
+        setGhOAuthLoading(false);
+        const msg =
+          opts.error === "access_denied"
+            ? "已取消 GitHub 授权"
+            : `GitHub 登录失败: ${opts.errorDescription || opts.error}`;
+        setSaveStatus(msg);
+        notify(msg, "error");
         return;
       }
+
+      if (!opts.code) return;
+
+      if (expectedState && opts.returnedState && expectedState !== opts.returnedState) {
+        setGhOAuthLoading(false);
+        setSaveStatus("GitHub OAuth state 校验失败");
+        notify("GitHub 登录校验失败，请重试", "error");
+        return;
+      }
+
+      setGhOAuthLoading(true);
+      setSaveStatus("正在完成 GitHub 登录...");
+      adapter
+        .exchangeGitHubOAuth(opts.code, opts.redirectUri)
+        .then(async (res) => {
+          if (!res.access_token) {
+            throw new Error(res.error_description || res.error || "GitHub OAuth 未返回 access_token");
+          }
+          const tok = res.access_token;
+          localStorage.setItem(GH_TOKEN_STORAGE, tok);
+          setGhToken(tok);
+          const { getGitHubUser } = await import("./github-api");
+          const user = await getGitHubUser(tok);
+          setGhUser(user);
+          setSaveStatus(`已连接 @${user.login}`);
+          notify(
+            opts.isGhInstallReturn ? "GitHub App 授权已更新" : `已登录 GitHub @${user.login}`,
+            "success",
+          );
+        })
+        .catch((err) => {
+          const msg = `GitHub 登录失败: ${(err as Error).message}`;
+          setSaveStatus(msg);
+          notify(msg, "error");
+        })
+        .finally(() => {
+          setGhOAuthLoading(false);
+        });
+    },
+    [adapter, notify],
+  );
+
+  // Listen for system-browser OAuth callbacks relayed by desktop local bridge
+  useEffect(() => {
+    const onDesktopOAuth = (ev: Event) => {
+      const detail = (ev as CustomEvent<DesktopOAuthCallbackDetail>).detail;
+      if (!detail) return;
+      if (detail.provider === "msh") {
+        processMshOAuthCallback(
+          detail.code ?? null,
+          detail.state ?? null,
+          detail.error ?? null,
+          detail.errorDescription ?? null,
+        );
+      } else if (detail.provider === "github") {
+        processGitHubOAuthCallback({
+          code: detail.code ?? null,
+          returnedState: detail.state ?? null,
+          redirectUri: detail.redirectUri || "https://b50.bakapiano.com/",
+          isGhInstallReturn: Boolean(detail.installationId || detail.setupAction),
+          error: detail.error ?? null,
+          errorDescription: detail.errorDescription ?? null,
+        });
+      }
+    };
+    window.addEventListener(DESKTOP_OAUTH_EVENT, onDesktopOAuth);
+    return () => window.removeEventListener(DESKTOP_OAUTH_EVENT, onDesktopOAuth);
+  }, [processMshOAuthCallback, processGitHubOAuthCallback]);
+
+  // Handle OAuth `?code=...` / `?error=...` callbacks on page load:
+  // 1) Relay desktop GitHub OAuth callbacks (`state=desktop.<port>.<nonce>`) from web to localhost
+  // 2) Disambiguate maimai score hub PKCE OAuth before falling through to GitHub OAuth.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get("code");
+    const oauthError = params.get("error");
+    const rawState = params.get("state") || "";
+
+    // Relay Desktop GitHub OAuth callback from https://b50.bakapiano.com/ -> http://127.0.0.1:<port>/local-api/oauth/callback
+    const desktopRelayMatch = rawState.match(/^desktop\.(\d{2,5})\.[A-Za-z0-9_-]{8,128}$/);
+    if (
+      desktopRelayMatch &&
+      (code || oauthError) &&
+      adapter.kind !== "desktop" &&
+      window.location.hostname !== "127.0.0.1" &&
+      window.location.hostname !== "localhost"
+    ) {
+      const targetPort = Number(desktopRelayMatch[1]);
+      if (targetPort >= 1024 && targetPort <= 65535) {
+        const relayParams = new URLSearchParams();
+        if (code) relayParams.set("code", code);
+        if (oauthError) relayParams.set("error", oauthError);
+        const errDesc = params.get("error_description");
+        if (errDesc) relayParams.set("error_description", errDesc);
+        relayParams.set("state", rawState);
+        const instId = params.get("installation_id");
+        if (instId) relayParams.set("installation_id", instId);
+        const setupAction = params.get("setup_action");
+        if (setupAction) relayParams.set("setup_action", setupAction);
+        window.location.replace(
+          `http://127.0.0.1:${targetPort}/local-api/oauth/callback?${relayParams.toString()}`,
+        );
+        return;
+      }
+    }
+
+    const hasMshPending = Boolean(sessionStorage.getItem(MSH_OAUTH_STATE_KEY));
+    if (hasMshPending && (code || oauthError)) {
+      const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+      window.history.replaceState({}, "", cleanUrl);
+      processMshOAuthCallback(code, params.get("state"), oauthError, params.get("error_description"));
+      return;
     }
 
     const isGhInstallReturn = params.has("installation_id") || params.has("setup_action");
@@ -932,58 +1078,18 @@ export default function App() {
       return;
     }
 
-    const returnedState = params.get("state");
-    const expectedState = sessionStorage.getItem(GH_OAUTH_STATE_KEY);
-    sessionStorage.removeItem(GH_OAUTH_STATE_KEY);
-    const shouldOpenExport =
-      isGhInstallReturn || sessionStorage.getItem(GH_OAUTH_OPEN_EXPORT_KEY) === "1";
-    sessionStorage.removeItem(GH_OAUTH_OPEN_EXPORT_KEY);
-
     const redirectUri = adapter.getOAuthRedirectUri();
     const cleanUrl = `${window.location.origin}${window.location.pathname.replace(/\/auth\/github\/callback$/, "/")}`;
     window.history.replaceState({}, "", cleanUrl);
-
-    if (shouldOpenExport) {
-      setExportInitialView("github");
-      setShowExport(true);
-    }
-
-    if (expectedState && returnedState && expectedState !== returnedState) {
-      setGhOAuthLoading(false);
-      setSaveStatus("GitHub OAuth state 校验失败");
-      notify("GitHub 登录校验失败，请重试", "error");
-      return;
-    }
-
-    setGhOAuthLoading(true);
-    setSaveStatus("正在完成 GitHub 登录...");
-    adapter
-      .exchangeGitHubOAuth(code, redirectUri)
-      .then(async (res) => {
-        if (!res.access_token) {
-          throw new Error(res.error_description || res.error || "GitHub OAuth 未返回 access_token");
-        }
-        const tok = res.access_token;
-        localStorage.setItem(GH_TOKEN_STORAGE, tok);
-        setGhToken(tok);
-        const { getGitHubUser } = await import("./github-api");
-        const user = await getGitHubUser(tok);
-        setGhUser(user);
-        setSaveStatus(`已连接 @${user.login}`);
-        notify(
-          isGhInstallReturn ? "GitHub App 授权已更新" : `已登录 GitHub @${user.login}`,
-          "success",
-        );
-      })
-      .catch((err) => {
-        const msg = `GitHub 登录失败: ${(err as Error).message}`;
-        setSaveStatus(msg);
-        notify(msg, "error");
-      })
-      .finally(() => {
-        setGhOAuthLoading(false);
-      });
-  }, [adapter, notify]);
+    processGitHubOAuthCallback({
+      code,
+      returnedState: params.get("state"),
+      redirectUri,
+      isGhInstallReturn,
+      error: oauthError,
+      errorDescription: params.get("error_description"),
+    });
+  }, [adapter, notify, processGitHubOAuthCallback, processMshOAuthCallback]);
 
   const loadSampleData = async () => {
     const sampleUrl = `${import.meta.env.BASE_URL.replace(/\/+$/, "")}/sample-b50.json`;

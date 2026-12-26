@@ -28,7 +28,7 @@ const PORTABLE_APP_DIR = process.env.B50_PORTABLE_ROOT
     : null;
 const IS_PORTABLE = Boolean(PORTABLE_APP_DIR);
 const PROJECT_ROOT = PORTABLE_APP_DIR || resolve(__dirname, "..");
-const VERSION = "0.2.0";
+const VERSION = "0.2.1";
 
 const MAX_JSON_BODY_BYTES = 30 * 1024 * 1024; // 30 MB (b50.json + optional 15MB skin zip base64)
 const MAX_PROBER_BODY_BYTES = 64 * 1024; // 64 KB
@@ -1294,6 +1294,154 @@ function buildMissingDistHtml() {
 
 let uiHtmlRequests = 0;
 
+// ---------------------------------------------------------------------------
+// Desktop System-Browser OAuth Callback Relay (RFC 8252 Loopback)
+// ---------------------------------------------------------------------------
+
+const OAUTH_SESSION_TTL_MS = 10 * 60 * 1000; // 10 minutes
+/** @type {Map<string, { status: "pending" | "ready"; createdAt: number; code?: string; state: string; error?: string; error_description?: string; installation_id?: string; setup_action?: string }>} */
+const pendingDesktopOAuth = new Map();
+
+function prunePendingOAuth() {
+  const now = Date.now();
+  for (const [k, v] of pendingDesktopOAuth.entries()) {
+    if (now - v.createdAt > OAUTH_SESSION_TTL_MS) {
+      pendingDesktopOAuth.delete(k);
+    }
+  }
+}
+
+function escapeHtmlText(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function buildOAuthCallbackHtml(isSuccess, message) {
+  const title = isSuccess ? "授权成功" : "授权未完成";
+  const accent = isSuccess ? "#10b981" : "#ef4444";
+  const icon = isSuccess ? "✓" : "!";
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${title} - maimai B50 Video Studio</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #0b0e14; color: #f8fafc; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; padding: 24px; }
+    .card { width: 100%; max-width: 420px; background: #131823; border: 1px solid #263044; border-radius: 16px; padding: 28px 24px; text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,.45); }
+    .badge { width: 52px; height: 52px; border-radius: 999px; margin: 0 auto 16px; display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 700; color: #fff; background: ${accent}; }
+    h1 { margin: 0 0 10px; font-size: 19px; font-weight: 700; }
+    p { margin: 0; font-size: 13px; line-height: 1.6; color: #94a3b8; }
+    .hint { margin-top: 18px; font-size: 12px; color: #64748b; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">${icon}</div>
+    <h1>${title}</h1>
+    <p>${escapeHtmlText(message)}</p>
+    <p class="hint">您可以安全关闭此浏览器标签页，返回 maimai B50 Video Studio 桌面端。</p>
+  </div>
+  <script>
+    setTimeout(function () { try { window.close(); } catch (e) {} }, 1800);
+  </script>
+</body>
+</html>`;
+}
+
+async function handleOpenExternalUrl(req, res) {
+  const body = await readJsonBody(req, 16 * 1024);
+  const targetUrl = typeof body?.url === "string" ? body.url.trim() : "";
+  if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+    return sendJson(res, 400, { error: "仅支持打开 http:// 或 https:// 外部链接" });
+  }
+  openUrlInDefaultBrowser(targetUrl);
+  return sendJson(res, 200, { ok: true });
+}
+
+async function handleRegisterDesktopOAuth(req, res) {
+  prunePendingOAuth();
+  const body = await readJsonBody(req, 16 * 1024);
+  const state = typeof body?.state === "string" ? body.state.trim() : "";
+  if (!state || state.length > 256) {
+    return sendJson(res, 400, { error: "Missing or invalid OAuth state" });
+  }
+  pendingDesktopOAuth.set(state, { status: "pending", createdAt: Date.now(), state });
+  const addr = server.address();
+  const actualPort = typeof addr === "object" && addr ? addr.port : PORT;
+  return sendJson(res, 200, {
+    ok: true,
+    state,
+    callbackUrl: `http://${HOST}:${actualPort}/local-api/oauth/callback`,
+  });
+}
+
+function handleDesktopOAuthCallback(res, urlObj) {
+  prunePendingOAuth();
+  const state = urlObj.searchParams.get("state")?.trim() || "";
+  const code = urlObj.searchParams.get("code")?.trim() || "";
+  const error = urlObj.searchParams.get("error")?.trim() || "";
+  const errorDescription = urlObj.searchParams.get("error_description")?.trim() || "";
+  const installationId = urlObj.searchParams.get("installation_id")?.trim() || "";
+  const setupAction = urlObj.searchParams.get("setup_action")?.trim() || "";
+
+  if (state) {
+    pendingDesktopOAuth.set(state, {
+      status: "ready",
+      createdAt: Date.now(),
+      state,
+      ...(code ? { code } : {}),
+      ...(error ? { error } : {}),
+      ...(errorDescription ? { error_description: errorDescription } : {}),
+      ...(installationId ? { installation_id: installationId } : {}),
+      ...(setupAction ? { setup_action: setupAction } : {}),
+    });
+  }
+
+  const ok = Boolean(code && !error);
+  const msg = ok
+    ? "登录授权已同步回 maimai B50 Video Studio 桌面端。"
+    : error === "access_denied"
+      ? "您已取消登录授权。"
+      : errorDescription || error || "未收到有效的授权回调参数。";
+  const html = buildOAuthCallbackHtml(ok, msg);
+  res.writeHead(200, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Length": Buffer.byteLength(html),
+    "Cache-Control": "no-store",
+  });
+  res.end(html);
+}
+
+function handlePollDesktopOAuth(res, urlObj) {
+  prunePendingOAuth();
+  const state = urlObj.searchParams.get("state")?.trim() || "";
+  if (!state) {
+    return sendJson(res, 400, { error: "Missing state" });
+  }
+  const entry = pendingDesktopOAuth.get(state);
+  if (!entry) {
+    return sendJson(res, 200, { status: "not_found" });
+  }
+  if (entry.status === "ready") {
+    pendingDesktopOAuth.delete(state);
+    return sendJson(res, 200, {
+      status: "ready",
+      state: entry.state,
+      code: entry.code || null,
+      error: entry.error || null,
+      error_description: entry.error_description || null,
+      installation_id: entry.installation_id || null,
+      setup_action: entry.setup_action || null,
+    });
+  }
+  return sendJson(res, 200, { status: "pending" });
+}
+
 async function serveStaticEditor(req, res, pathname) {
   let relPath = decodeURIComponent(pathname);
   if (relPath === "/") relPath = "/index.html";
@@ -1435,13 +1583,38 @@ async function handleRequest(req, res) {
       return handleGetRenderJob(req, res, decodeURIComponent(renderStatusMatch[1]));
     }
 
-    // 5. Native Open Folder
+    // 5. Native Open Folder & System Browser External URL / OAuth Relay
     if (method === "POST" && pathname === "/local-api/open-folder") {
       return await handleOpenFolder(req, res);
+    }
+    if (method === "POST" && pathname === "/local-api/open-external") {
+      return await handleOpenExternalUrl(req, res);
+    }
+    if (method === "POST" && pathname === "/local-api/oauth/register") {
+      return await handleRegisterDesktopOAuth(req, res);
+    }
+    if (method === "GET" && pathname === "/local-api/oauth/callback") {
+      return handleDesktopOAuthCallback(res, urlObj);
+    }
+    if (method === "GET" && pathname === "/local-api/oauth/poll") {
+      return handlePollDesktopOAuth(res, urlObj);
     }
 
     if (pathname.startsWith("/local-api/")) {
       return sendJson(res, 404, { error: `Unknown local API route: ${method} ${pathname}` });
+    }
+
+    // Intercept system-browser OAuth callback redirected to root `/` when state matches a pending desktop login
+    if (
+      method === "GET" &&
+      (pathname === "/" || pathname === "/index.html") &&
+      urlObj.searchParams.has("state") &&
+      (urlObj.searchParams.has("code") || urlObj.searchParams.has("error"))
+    ) {
+      const cbState = urlObj.searchParams.get("state")?.trim() || "";
+      if (cbState && pendingDesktopOAuth.has(cbState)) {
+        return handleDesktopOAuthCallback(res, urlObj);
+      }
     }
 
     // 6. Serve editor/dist static SPA
@@ -1505,11 +1678,17 @@ function openUrlInDefaultBrowser(targetUrl) {
   try {
     let child;
     if (platform() === "win32") {
-      child = spawn("cmd.exe", ["/c", "start", "", targetUrl], {
-        detached: true,
-        stdio: "ignore",
-        windowsHide: true,
-      });
+      // Pass URL via env var to PowerShell Start-Process so query strings with `&`, `?`, `%` are NEVER mangled by cmd.exe
+      child = spawn(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", "Start-Process -FilePath $env:B50_OPEN_URL"],
+        {
+          detached: true,
+          stdio: "ignore",
+          windowsHide: true,
+          env: { ...process.env, B50_OPEN_URL: targetUrl },
+        },
+      );
     } else if (platform() === "darwin") {
       child = spawn("open", [targetUrl], { detached: true, stdio: "ignore" });
     } else {
