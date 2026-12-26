@@ -236,7 +236,10 @@ export interface StudioAdapter {
   readonly localApiBaseUrl: string | null;
   readonly desktopVersion?: string;
 
-  getCoverUrl(lxnsMusicId: number | string): string;
+  getCoverUrl(
+    lxnsMusicId: number | string,
+    opts?: { musicId?: string | number; size?: "full" | "thumb" },
+  ): string;
   getDivingFishEndpoint(): string;
   getLxnsBestsEndpoint(): string;
   getOAuthRedirectUri(): string;
@@ -408,10 +411,13 @@ function createAdapter(config: {
     localApiBaseUrl: localBase,
     desktopVersion: config.desktopVersion,
 
-    getCoverUrl(lxnsMusicId: number | string): string {
+    getCoverUrl(
+      lxnsMusicId: number | string,
+      opts?: { musicId?: string | number; size?: "full" | "thumb" },
+    ): string {
       const id = encodeURIComponent(String(lxnsMusicId));
       if (localBase) return `${localBase}/cover/${id}`;
-      return getPrimaryJacketUrl(lxnsMusicId);
+      return getPrimaryJacketUrl(lxnsMusicId, opts);
     },
 
     getDivingFishEndpoint(): string {

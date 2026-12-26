@@ -14,7 +14,9 @@ import {
   fetchPreviewAudioM4a,
   getJacketFallbackUrls,
   getPrimaryMusicUrl,
+  isMshCoverUrl,
   isPrimaryAssetUrl,
+  markMshCoverCorsFailed,
   markPrimaryAssetFailed,
 } from "./asset-urls";
 
@@ -865,14 +867,19 @@ export async function loadCoverImageCached(
     };
 
     if (adapter.localApiBaseUrl) {
-      pushCand(adapter.getCoverUrl(lxnsMusicId), true);
+      pushCand(adapter.getCoverUrl(lxnsMusicId, { musicId, size: "full" }), true);
     }
 
-    const jacketUrls = getJacketFallbackUrls(lxnsMusicId, musicId);
+    const jacketUrls = getJacketFallbackUrls(lxnsMusicId, musicId, {
+      size: "full",
+      requireCors: true,
+    });
     for (const url of jacketUrls) {
-      const isCdnOrLxns2 =
-        isPrimaryAssetUrl(url) || url.startsWith("https://assets2.lxns.net/");
-      pushCand(url, isCdnOrLxns2);
+      const isCorsEnabled =
+        isMshCoverUrl(url) ||
+        isPrimaryAssetUrl(url) ||
+        url.startsWith("https://assets2.lxns.net/");
+      pushCand(url, isCorsEnabled);
     }
     // BFF cover proxy fallback for CORS-safe canvas rendering if direct CDN/Lxns2 fail
     if (!adapter.localApiBaseUrl) {
@@ -881,6 +888,7 @@ export async function loadCoverImageCached(
 
     let idx = 0;
     let primaryCdnFailed = false;
+    let mshCorsFailed = false;
 
     const tryNext = () => {
       if (idx >= candidates.length) {
@@ -895,6 +903,9 @@ export async function loadCoverImageCached(
         if (primaryCdnFailed && !isPrimaryAssetUrl(cand.url)) {
           markPrimaryAssetFailed();
         }
+        if (mshCorsFailed && !isMshCoverUrl(cand.url)) {
+          markMshCoverCorsFailed();
+        }
         coverImageCache.set(key, img);
         coverInFlight.delete(key);
         resolve(img);
@@ -902,6 +913,9 @@ export async function loadCoverImageCached(
       img.onerror = () => {
         if (isPrimaryAssetUrl(cand.url)) {
           primaryCdnFailed = true;
+        }
+        if (isMshCoverUrl(cand.url) && cand.cors) {
+          mshCorsFailed = true;
         }
         tryNext();
       };

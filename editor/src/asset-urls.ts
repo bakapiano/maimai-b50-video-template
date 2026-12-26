@@ -10,8 +10,17 @@ export const DEFAULT_PREVIEW_AUDIO_BASE = (
   "https://b50-audio.bakapiano.com/preview-audio"
 ).replace(/\/+$/, "");
 
+export const DEFAULT_MSH_COVER_CDN_BASE = (
+  (import.meta.env.VITE_MSH_COVER_CDN_BASE_URL as string | undefined)?.trim() ||
+  "https://cdn.maiscorehub.bakapiano.com/api/v1/catalog/covers"
+).replace(/\/+$/, "");
+
 const PRIMARY_COOLDOWN_MS = 60_000;
 let primaryFailedUntilMs = 0;
+
+const MSH_COVER_COOLDOWN_MS = 60_000;
+let mshCoverFailedUntilMs = 0;
+let mshCoverCorsFailedUntilMs = 0;
 
 const PREVIEW_AUDIO_COOLDOWN_MS = 60_000;
 let previewAudioFailedUntilMs = 0;
@@ -31,6 +40,53 @@ export function isPrimaryAssetHealthy(): boolean {
 export function markPrimaryAssetFailed(): void {
   if (DEFAULT_PRIMARY_ASSET_BASE === FALLBACK_ASSET_BASE) return;
   primaryFailedUntilMs = Date.now() + PRIMARY_COOLDOWN_MS;
+}
+
+export function isMshCoverCdnHealthy(): boolean {
+  return Date.now() >= mshCoverFailedUntilMs;
+}
+
+export function markMshCoverCdnFailed(): void {
+  mshCoverFailedUntilMs = Date.now() + MSH_COVER_COOLDOWN_MS;
+}
+
+export function isMshCoverCorsHealthy(): boolean {
+  return Date.now() >= mshCoverCorsFailedUntilMs;
+}
+
+export function markMshCoverCorsFailed(): void {
+  mshCoverCorsFailedUntilMs = Date.now() + MSH_COVER_COOLDOWN_MS;
+}
+
+export function isMshCoverUrl(url: string): boolean {
+  return url.startsWith(`${DEFAULT_MSH_COVER_CDN_BASE}/`);
+}
+
+function normalizeMshCoverId(musicId?: string | number, lxnsMusicId?: number | string): string | null {
+  const raw = musicId ?? lxnsMusicId;
+  if (raw === undefined || raw === null) return null;
+  const trimmed = String(raw).trim();
+  if (!/^\d{1,6}$/.test(trimmed)) return null;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return String(num);
+}
+
+/**
+ * Returns the compact WebP cover URL served by `cdn.maiscorehub.bakapiano.com`:
+ * - `"thumb"`: ~6–13 KB WebP thumbnail (ideal for 50-song playlist sidebar & mobile dock)
+ * - `"full"`:  ~35–55 KB full WebP jacket (ideal for Stage `<canvas>` preview)
+ */
+export function getMshCoverWebpUrl(
+  musicId: string | number | undefined,
+  lxnsMusicId?: number | string,
+  size: "full" | "thumb" = "full",
+): string | null {
+  const id = normalizeMshCoverId(musicId, lxnsMusicId);
+  if (!id) return null;
+  return size === "thumb"
+    ? `${DEFAULT_MSH_COVER_CDN_BASE}/${id}?format=webp&size=thumb`
+    : `${DEFAULT_MSH_COVER_CDN_BASE}/${id}?format=webp`;
 }
 
 export function isPreviewAudioHealthy(): boolean {
@@ -123,22 +179,39 @@ export function getOrderedMusicUrls(lxnsMusicId: number): string[] {
   return getOrderedAssetBases().map((base) => `${base}/music/${lxnsMusicId}.mp3`);
 }
 
-export function getPrimaryJacketUrl(lxnsMusicId: number | string): string {
+export function getPrimaryJacketUrl(
+  lxnsMusicId: number | string,
+  opts?: { musicId?: string | number; size?: "full" | "thumb" },
+): string {
+  if (isMshCoverCdnHealthy()) {
+    const webp = getMshCoverWebpUrl(opts?.musicId, lxnsMusicId, opts?.size ?? "full");
+    if (webp) return webp;
+  }
   const base = getOrderedAssetBases()[0];
   return `${base}/jacket/${encodeURIComponent(String(lxnsMusicId))}.png`;
 }
 
 /**
  * Returns the ordered jacket cover URL chain:
- * `b50-cdn.bakapiano.com` (when healthy) -> `assets2.lxns.net` -> `assets.lxns.net` -> `diving-fish`.
+ * `cdn.maiscorehub.bakapiano.com` WebP (when healthy) -> `b50-cdn.bakapiano.com` PNG ->
+ * `assets2.lxns.net` PNG -> `assets.lxns.net` PNG -> `diving-fish` PNG.
  */
 export function getJacketFallbackUrls(
   lxnsMusicId: number | string,
   musicId?: string | number,
+  opts?: { size?: "full" | "thumb"; requireCors?: boolean },
 ): string[] {
   const idStr = encodeURIComponent(String(lxnsMusicId));
   const paddedMusicId = String(musicId ?? lxnsMusicId).padStart(5, "0");
   const urls: string[] = [];
+
+  const allowMsh = opts?.requireCors
+    ? isMshCoverCdnHealthy() && isMshCoverCorsHealthy()
+    : isMshCoverCdnHealthy();
+  if (allowMsh) {
+    const webp = getMshCoverWebpUrl(musicId, lxnsMusicId, opts?.size ?? "full");
+    if (webp) urls.push(webp);
+  }
 
   if (isPrimaryAssetHealthy()) {
     urls.push(`${DEFAULT_PRIMARY_ASSET_BASE}/jacket/${idStr}.png`);

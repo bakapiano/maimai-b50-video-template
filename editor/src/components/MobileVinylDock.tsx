@@ -76,7 +76,10 @@ const DockSlideCard = React.memo(function DockSlideCard({
         >
           <img
             key={item.itemId}
-            src={adapter.getCoverUrl(item.entry.lxnsMusicId)}
+            src={adapter.getCoverUrl(item.entry.lxnsMusicId, {
+              musicId: item.entry.musicId,
+              size: "thumb",
+            })}
             alt=""
             draggable={false}
             className="h-full w-full object-cover"
@@ -93,12 +96,16 @@ const DockSlideCard = React.memo(function DockSlideCard({
               if (isPrimaryAssetUrl(currentUrl)) {
                 img.dataset.primaryFailed = "1";
               }
-              const initialUrl = adapter.getCoverUrl(item.entry.lxnsMusicId);
+              const initialUrl = adapter.getCoverUrl(item.entry.lxnsMusicId, {
+                musicId: item.entry.musicId,
+                size: "thumb",
+              });
               const tried = new Set((img.dataset.triedUrls || initialUrl).split("\n"));
               tried.add(currentUrl);
               const nextUrl = getJacketFallbackUrls(
                 item.entry.lxnsMusicId,
                 item.entry.musicId,
+                { size: "thumb" },
               ).find((u) => !tried.has(u));
               if (!nextUrl) return;
               tried.add(nextUrl);

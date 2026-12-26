@@ -226,7 +226,9 @@ const TimelineSongRow = React.memo(
             }
             const tried = new Set((img.dataset.triedUrls || coverUrl).split("\n"));
             tried.add(currentUrl);
-            const nextUrl = getJacketFallbackUrls(entry.lxnsMusicId, entry.musicId).find(
+            const nextUrl = getJacketFallbackUrls(entry.lxnsMusicId, entry.musicId, {
+              size: "thumb",
+            }).find(
               (u) => !tried.has(u),
             );
             if (!nextUrl) return;
@@ -615,7 +617,10 @@ export const TimelineSidebar = React.memo(function TimelineSidebar({
                 itemId={item.itemId}
                 entry={item.entry}
                 entryKeyStr={item.entryKeyStr}
-                coverUrl={adapter.getCoverUrl(item.entry.lxnsMusicId)}
+                coverUrl={adapter.getCoverUrl(item.entry.lxnsMusicId, {
+                  musicId: item.entry.musicId,
+                  size: "thumb",
+                })}
                 isSelected={!selectedSlideId && activeSongKey === item.entryKeyStr}
                 isDraggingThis={draggingId === item.itemId}
                 dropPos={dragOverState?.id === item.itemId ? dragOverState.position : null}
