@@ -1359,7 +1359,8 @@ async function handleOpenExternalUrl(req, res) {
   if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
     return sendJson(res, 400, { error: "仅支持打开 http:// 或 https:// 外部链接" });
   }
-  openUrlInDefaultBrowser(targetUrl);
+  console.log(`[DesktopBridge] Opening external URL in default browser: ${targetUrl.slice(0, 140)}`);
+  await openUrlInDefaultBrowser(targetUrl);
   return sendJson(res, 200, { ok: true });
 }
 
@@ -1675,29 +1676,38 @@ process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 
 function openUrlInDefaultBrowser(targetUrl) {
-  try {
-    let child;
-    if (platform() === "win32") {
-      // Pass URL via env var to PowerShell Start-Process so query strings with `&`, `?`, `%` are NEVER mangled by cmd.exe
-      child = spawn(
-        "powershell.exe",
-        ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", "Start-Process -FilePath $env:B50_OPEN_URL"],
-        {
+  return new Promise((resolvePromise, rejectPromise) => {
+    try {
+      let child;
+      if (platform() === "win32") {
+        // Use Win32 url.dll,FileProtocolHandler via rundll32.exe:
+        // - Passes arbitrary-length OAuth URLs verbatim (no `&`/`%` cmd.exe mangling)
+        // - Works reliably from CREATE_NO_WINDOW background Node processes (unlike hidden detached PowerShell)
+        const systemRoot = process.env.SystemRoot || "C:\\Windows";
+        const rundllPath = join(systemRoot, "System32", "rundll32.exe");
+        const bin = existsSync(rundllPath) ? rundllPath : "rundll32.exe";
+        child = spawn(bin, ["url.dll,FileProtocolHandler", targetUrl], {
           detached: true,
           stdio: "ignore",
           windowsHide: true,
-          env: { ...process.env, B50_OPEN_URL: targetUrl },
-        },
-      );
-    } else if (platform() === "darwin") {
-      child = spawn("open", [targetUrl], { detached: true, stdio: "ignore" });
-    } else {
-      child = spawn("xdg-open", [targetUrl], { detached: true, stdio: "ignore" });
+        });
+      } else if (platform() === "darwin") {
+        child = spawn("open", [targetUrl], { detached: true, stdio: "ignore" });
+      } else {
+        child = spawn("xdg-open", [targetUrl], { detached: true, stdio: "ignore" });
+      }
+      child.once("error", (err) => {
+        console.warn(`[DesktopBridge] Failed to open browser: ${err instanceof Error ? err.message : String(err)}`);
+        rejectPromise(err);
+      });
+      child.unref();
+      // Give spawn a tick to surface immediate ENOENT errors before resolving
+      setTimeout(() => resolvePromise(), 60);
+    } catch (err) {
+      console.warn(`[DesktopBridge] Failed to open browser: ${err instanceof Error ? err.message : String(err)}`);
+      rejectPromise(err);
     }
-    child.unref();
-  } catch (err) {
-    console.warn(`[DesktopBridge] Failed to open browser: ${err instanceof Error ? err.message : String(err)}`);
-  }
+  });
 }
 
 async function start() {

@@ -81,7 +81,7 @@ fn open_in_default_browser(url: &str) {
     let op = to_wide("open");
     let target = to_wide(url);
     const SW_SHOWNORMAL: i32 = 1;
-    unsafe {
+    let res = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
             op.as_ptr(),
@@ -89,7 +89,19 @@ fn open_in_default_browser(url: &str) {
             std::ptr::null(),
             std::ptr::null(),
             SW_SHOWNORMAL,
-        );
+        )
+    };
+    if res <= 32 {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        log_line(&format!("ShellExecuteW returned {res}, falling back to rundll32 for {url}"));
+        let _ = Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", url])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
     }
 }
 
