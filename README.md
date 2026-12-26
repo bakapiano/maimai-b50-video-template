@@ -2,7 +2,7 @@
   <img src="editor/public/favicon.webp" alt="maimai DX B50 Video Studio Logo" width="84" height="84" />
   <h1>maimai DX B50 Video Studio</h1>
   <p>
-    <strong>开源舞萌 DX B50 谱面视频可视化剪辑与多端渲染工作台</strong>
+    <strong>开源舞萌 B50 视频制作工具</strong>
   </p>
 
   <p>
