@@ -1,0 +1,23 @@
+{
+  "name": "b50-promo-video",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "assets:clips": "node scripts/render-showcase-clips.mjs",
+    "assets:ui": "node scripts/capture-ui.mjs",
+    "studio": "remotion studio src/index.ts",
+    "render": "node scripts/build-pv.mjs"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.242",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "remotion": "^4.0.242"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "playwright-core": "^1.50.1",
+    "typescript": "^5.8.2"
+  }
+}
