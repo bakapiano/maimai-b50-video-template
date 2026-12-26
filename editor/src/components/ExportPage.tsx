@@ -2280,6 +2280,33 @@ export function ExportPage({
                     </div>
                   )}
 
+                  <div
+                    data-testid="cloud-bitrate-hint"
+                    className="rounded-lg border border-border bg-secondary/40 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground"
+                  >
+                    <span>
+                      云端渲染采用约{" "}
+                      <span className="font-medium text-foreground">5.0 Mbps</span>{" "}
+                      均衡码率（1080p 60fps 整片约 380 MB）。如需更高画质与码率，推荐使用{" "}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setMode("github")}
+                      className="font-medium text-foreground underline underline-offset-2 hover:text-primary cursor-pointer"
+                    >
+                      GitHub Actions
+                    </button>
+                    <span> 或下载 </span>
+                    <button
+                      type="button"
+                      onClick={() => setMode("local")}
+                      className="font-medium text-foreground underline underline-offset-2 hover:text-primary cursor-pointer"
+                    >
+                      Windows 桌面端 (.exe)
+                    </button>
+                    <span> 自行渲染。</span>
+                  </div>
+
                   {preSubmitCloudEta && !activeCloudJob && (
                     <div
                       data-testid="cloud-presubmit-eta"

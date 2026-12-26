@@ -48,6 +48,11 @@ const WORKER_ID = process.env.CLOUD_WORKER_ID?.trim() || `macmini-m4-${hostname(
 const CONCURRENCY = Math.max(1, Math.min(8, Number(process.env.CLOUD_WORKER_CONCURRENCY || 3)));
 const REQUESTED_ENCODER = process.env.CLOUD_WORKER_ENCODER?.trim() || "auto";
 const FFMPEG_PRESET = process.env.CLOUD_WORKER_PRESET?.trim() || "veryfast";
+// Cloud VideoToolbox quality (-q:v 46 ≈ 5.0 Mbps @ 1080p60, ~377 MB for 50 songs)
+const CLOUD_VT_QUALITY = (() => {
+  const raw = Number(process.env.CLOUD_WORKER_VT_QUALITY || process.env.B50_VT_QUALITY || 46);
+  return Number.isFinite(raw) && raw >= 1 && raw <= 100 ? String(Math.round(raw)) : "46";
+})();
 const POLL_MS = Math.max(1000, Number(process.env.CLOUD_WORKER_POLL_MS || 3000));
 const AUDIO_POLL_MS = Math.max(2000, Number(process.env.CLOUD_WORKER_AUDIO_POLL_MS || 5000));
 const AUDIO_FETCH_SPACING_MS = Math.max(2000, Number(process.env.CLOUD_WORKER_AUDIO_FETCH_SPACING_MS || 2000));
@@ -595,6 +600,7 @@ function runCliStep(ctx, label, cliName, extraArgs) {
       env: {
         ...process.env,
         B50_VIDEO_ENCODER: resolvedEncoder,
+        B50_VT_QUALITY: CLOUD_VT_QUALITY,
       },
     });
     activeChildren.add(proc);
@@ -776,7 +782,10 @@ async function processJob(claimPayload) {
       preset: FFMPEG_PRESET,
       encoder: resolvedEncoder,
       ffmpegThreads,
-      env: { B50_VIDEO_ENCODER: resolvedEncoder },
+      env: {
+        B50_VIDEO_ENCODER: resolvedEncoder,
+        B50_VT_QUALITY: CLOUD_VT_QUALITY,
+      },
       signal: jobAbortController.signal,
       onLog: (workerIdx, line) => {
         ctx.logs.push(`[w${workerIdx + 1}] ${line}`);
@@ -1146,7 +1155,7 @@ async function main() {
   await mkdir(TMP_ROOT, { recursive: true });
   resolvedEncoder = await detectEncoder();
   resolvedAudioCodec = await detectAudioCodec();
-  log(`Hardware encoder ready: ${resolvedEncoder} (concurrency=${CONCURRENCY}, cpus=${cpus().length}, audioCodec=${resolvedAudioCodec})`);
+  log(`Hardware encoder ready: ${resolvedEncoder} (concurrency=${CONCURRENCY}, cpus=${cpus().length}, audioCodec=${resolvedAudioCodec}, vtQuality=${CLOUD_VT_QUALITY})`);
 
   await sendHeartbeat();
   const hbTimer = setInterval(() => {

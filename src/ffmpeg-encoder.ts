@@ -204,12 +204,17 @@ function buildArgsForResolvedEncoder(
         "-pix_fmt",
         "nv12",
       ];
-    case "h264_videotoolbox":
+    case "h264_videotoolbox": {
+      const rawVtQ = Number(process.env.B50_VT_QUALITY);
+      const vtQ =
+        Number.isFinite(rawVtQ) && rawVtQ >= 1 && rawVtQ <= 100
+          ? Math.round(rawVtQ)
+          : 65;
       return [
         "-c:v",
         "h264_videotoolbox",
         "-q:v",
-        "65",
+        String(vtQ),
         "-realtime",
         "0",
         "-bf",
@@ -219,6 +224,7 @@ function buildArgsForResolvedEncoder(
         "-allow_sw",
         "1",
       ];
+    }
     case "h264_vaapi":
       return ["-c:v", "h264_vaapi", "-qp", "20", "-bf", "0"];
     case "libx264":
