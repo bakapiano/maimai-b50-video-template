@@ -4,20 +4,29 @@
   <p>
     <strong>开源舞萌 DX B50 谱面视频可视化剪辑与多端渲染工作台</strong>
   </p>
+
   <p>
-    一键同步成绩 / 60fps 谱面与打击音实时预览 / OP 与 ED 配乐 + 0.6s 淡入淡出转场 / 电脑与手机全端适配
+    <a href="https://b50.bakapiano.com/">
+      <img src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E5%B7%A5%E4%BD%9C%E5%8F%B0-b50.bakapiano.com-4f46e5?style=for-the-badge&logo=googlechrome&logoColor=white" alt="打开在线工作台" />
+    </a>
+    <a href="https://b50.bakapiano.com/downloads/maimai-b50-video-studio-win64-setup.exe">
+      <img src="https://img.shields.io/badge/Windows-%E5%AE%89%E8%A3%85%E7%89%88_.exe-0078D6?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0yIDMuNUwxMC44IDIuM1YxMS4zSDJWMy41Wk0xMS45IDIuMUwyMiAwLjdWMTEuM0gxMS45VjIuMVpNMiAxMi40SDEwLjhWMjEuNUwyIDIwLjNWMTIuNFpNMTEuOSAxMi40SDIyVjIzTDExLjkgMjEuNlYxMi40WiIvPjwvc3ZnPg%3D%3D" alt="Windows 安装版 (.exe)" />
+    </a>
+    <a href="https://b50.bakapiano.com/downloads/maimai-b50-video-studio-win64-portable.zip">
+      <img src="https://img.shields.io/badge/Windows-%E4%BE%BF%E6%90%BA%E7%89%88_.zip-334155?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyLjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI%2BPHBhdGggZD0iTTIxIDE1djRhMiAyIDAgMCAxLTIgMkg1YTIgMiAwIDAgMS0yLTJ2LTQiLz48cG9seWxpbmUgcG9pbnRzPSI3IDEwIDEyIDE1IDE3IDEwIi8%2BPGxpbmUgeDE9IjEyIiB5MT0iMTUiIHgyPSIxMiIgeTI9IjMiLz48L3N2Zz4%3D" alt="Windows 便携版 (.zip)" />
+    </a>
   </p>
 
   <p>
-    <a href="https://b50.bakapiano.com/"><strong>打开在线工作台 (b50.bakapiano.com)</strong></a>
-    &nbsp;|&nbsp;
-    <a href="https://b50.bakapiano.com/downloads/maimai-b50-video-studio-win64-setup.exe">Windows 安装版 (.exe)</a>
-    &nbsp;|&nbsp;
-    <a href="https://b50.bakapiano.com/downloads/maimai-b50-video-studio-win64-portable.zip">Windows 便携版 (.zip)</a>
-    &nbsp;|&nbsp;
-    <a href="https://github.com/bakapiano/maimai-b50-video-template/releases/latest">GitHub Releases</a>
-    &nbsp;|&nbsp;
-    <a href="https://bakapiano.github.io/maimai-b50-video-template/">GitHub Pages 镜像</a>
+    <a href="https://github.com/bakapiano/maimai-b50-video-template/releases/latest">
+      <img src="https://img.shields.io/github/v/release/bakapiano/maimai-b50-video-template?style=flat-square&logo=github&label=Releases&color=10b981" alt="GitHub Releases" />
+    </a>
+    <a href="https://bakapiano.github.io/maimai-b50-video-template/">
+      <img src="https://img.shields.io/badge/GitHub_Pages-%E5%A4%87%E7%94%A8%E9%95%9C%E5%83%8F-24292f?style=flat-square&logo=githubpages&logoColor=white" alt="GitHub Pages 备用镜像" />
+    </a>
+    <a href="#开源致谢与许可">
+      <img src="https://img.shields.io/badge/License-MIT-64748b?style=flat-square" alt="MIT License" />
+    </a>
   </p>
 </div>
 
