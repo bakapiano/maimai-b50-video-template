@@ -687,23 +687,35 @@ export async function exchangeMshOAuthCode(
   return { accessToken: tokenJson.access_token, intent };
 }
 
+export function hasB50Songs(data: B50Data | null | undefined): boolean {
+  return Boolean(data && (data.b35?.length ?? 0) + (data.b15?.length ?? 0) > 0);
+}
+
 export async function fetchMshOAuthB50(
   accessToken: string,
-): Promise<{ data: B50Data; label: string }> {
+): Promise<{
+  data: B50Data;
+  label: string;
+  syncStatus?: "syncing" | "idle" | "never_synced";
+}> {
   const b50Res = await fetch(`${MSH_OAUTH_BASE}/api/v1/oauth/b50`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   if (!b50Res.ok) {
     const errText = await b50Res.text().catch(() => "");
-    throw new Error(
+    const err = new Error(
       `拉取 B50 成绩失败 (HTTP ${b50Res.status})${errText ? `: ${errText.slice(0, 140)}` : ""}`,
-    );
+    ) as Error & { status?: number };
+    err.status = b50Res.status;
+    throw err;
   }
 
-  const payload = (await b50Res.json()) as MshOAuthB50Response;
+  const payload = (await b50Res.json()) as MshOAuthB50Response & {
+    syncStatus?: "syncing" | "idle" | "never_synced";
+  };
   const data = mapMshOAuthB50ToB50Data(payload);
   const label = data.user.displayName || data.user.username || "maimai score hub";
-  return { data, label };
+  return { data, label, syncStatus: payload.syncStatus };
 }
 
 export async function completeMshOAuthImport(

@@ -269,12 +269,20 @@ export class CloudRouter {
 
       if (isGetOrHead) {
         const draft = this.deps.db.getUserDraft(session.user_sub);
+        const draftObj =
+          draft.b50 && typeof draft.b50 === "object"
+            ? (draft.b50 as Record<string, unknown>)
+            : null;
+        const songCount =
+          (Array.isArray(draftObj?.b35) ? draftObj.b35.length : 0) +
+          (Array.isArray(draftObj?.b15) ? draftObj.b15.length : 0);
+        const valid = draft.exists && songCount > 0;
         this.deps.sendJson(req, res, 200, {
           ok: true,
-          exists: draft.exists,
-          version: draft.version,
-          updatedAt: draft.updatedAt,
-          b50: draft.b50,
+          exists: valid,
+          version: valid ? draft.version : 0,
+          updatedAt: valid ? draft.updatedAt : null,
+          b50: valid ? draft.b50 : null,
         });
         return true;
       }
@@ -290,6 +298,12 @@ export class CloudRouter {
           throw this.deps.createHttpError(400, "缺少有效的 b50 草稿对象");
         }
         const b50Obj = body.b50 as Record<string, unknown>;
+        const songCount =
+          (Array.isArray(b50Obj.b35) ? b50Obj.b35.length : 0) +
+          (Array.isArray(b50Obj.b15) ? b50Obj.b15.length : 0);
+        if (songCount === 0) {
+          throw this.deps.createHttpError(400, "空 B50 数据不会保存到云端草稿");
+        }
         const serializedBytes = Buffer.byteLength(JSON.stringify(b50Obj), "utf8");
         if (serializedBytes > MAX_SNAPSHOT_JSON_BYTES) {
           throw this.deps.createHttpError(

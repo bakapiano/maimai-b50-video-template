@@ -34,6 +34,7 @@ import {
   type StudioAdapter,
 } from "./adapter";
 import { AccountMenu, type CloudSyncStatus } from "./components/AccountMenu";
+import { MshSyncWaitModal, type PendingMshSyncState } from "./components/MshSyncWaitModal";
 import {
   GH_OAUTH_OPEN_EXPORT_KEY,
   GH_OAUTH_STATE_KEY,
@@ -63,6 +64,7 @@ import {
   clearMshOAuthSession,
   exchangeMshOAuthCode,
   fetchMshOAuthB50,
+  hasB50Songs,
   importFromUrl,
   type DesktopOAuthCallbackDetail,
   normalizeB50Json,
@@ -225,7 +227,9 @@ function loadSavedDraftSync(): B50Data | null {
   try {
     const saved = localStorage.getItem(DRAFT_STORAGE_KEY);
     if (!saved) return null;
-    return normalizeB50Json(JSON.parse(saved));
+    const normalized = normalizeB50Json(JSON.parse(saved));
+    // Ignore corrupted/empty 0-song drafts saved before empty-B50 OAuth guard
+    return hasB50Songs(normalized) ? normalized : null;
   } catch {
     return null;
   }
@@ -317,6 +321,19 @@ export default function App() {
     b50: B50Data | null;
   } | null>(null);
   const [resolvingConflict, setResolvingConflict] = useState(false);
+  const [pendingMshSync, setPendingMshSync] = useState<PendingMshSyncState | null>(() => {
+    if (!import.meta.env.DEV || typeof window === "undefined") return null;
+    const flag = new URLSearchParams(window.location.search).get("previewEmptySync");
+    if (!flag) return null;
+    return {
+      accessToken: "dev-preview-token",
+      intent: "login",
+      userName: "新用户演示账号",
+      sessionToken: "",
+      initialSyncStatus: flag === "empty" ? "never_synced" : "syncing",
+      devSimulateEmpty: true,
+    };
+  });
   const cloudDraftVersionRef = useRef<number | undefined>(undefined);
   const cloudSaveTimerRef = useRef<number | null>(null);
   const suppressNextCloudSaveRef = useRef(false);
@@ -595,6 +612,10 @@ export default function App() {
       draftData: B50Data,
       opts?: { tokenOverride?: string; force?: boolean },
     ): Promise<boolean> => {
+      // Never overwrite cloud draft with an empty 0-song payload
+      if (!hasB50Songs(draftData)) {
+        return false;
+      }
       const token = (opts?.tokenOverride ?? cloudTokenRef.current).trim() || undefined;
       setCloudSyncStatus("syncing");
       try {
@@ -655,21 +676,35 @@ export default function App() {
         const me = await adapter.getCloudMe(tok || undefined);
         if (cancelled) return;
         setCloudUser(me.user);
-        setShowImport(false);
-        setIsOnboardingImport(false);
         if (me.hasDraft === false) {
           cloudDraftVersionRef.current = 0;
           setCloudSyncStatus("idle");
+          if (hasB50Songs(latestDataRef.current)) {
+            setShowImport(false);
+            setIsOnboardingImport(false);
+          } else {
+            setIsOnboardingImport(false);
+            setShowImport(true);
+          }
           return;
         }
         const draft = await adapter.getCloudDraft(tok || undefined);
         if (cancelled) return;
-        if (draft.exists && draft.b50) {
+        if (draft.exists && draft.b50 && hasB50Songs(draft.b50)) {
+          setShowImport(false);
+          setIsOnboardingImport(false);
           applyCloudDraftToWorkspace(draft.b50, draft.version, draft.updatedAt);
           setSaveStatus("已恢复云端草稿");
         } else {
           cloudDraftVersionRef.current = 0;
           setCloudSyncStatus("idle");
+          if (hasB50Songs(latestDataRef.current)) {
+            setShowImport(false);
+            setIsOnboardingImport(false);
+          } else {
+            setIsOnboardingImport(false);
+            setShowImport(true);
+          }
         }
       } catch (err) {
         if (cancelled) return;
@@ -748,6 +783,79 @@ export default function App() {
     }
   }, [pushDraftToCloudNow, notify]);
 
+  const applyFetchedMshB50 = useCallback(
+    async (
+      fresh: B50Data,
+      label: string,
+      opts: { intent: "login" | "sync" | "import"; sessionToken: string },
+    ) => {
+      if (opts.intent === "sync") {
+        let baseData = latestDataRef.current ?? loadSavedDraftSync();
+        if (!baseData && opts.sessionToken) {
+          const remote = await adapter.getCloudDraft(opts.sessionToken).catch(() => null);
+          if (remote?.exists && remote.b50 && hasB50Songs(remote.b50)) {
+            baseData = normalizeB50Json(remote.b50);
+            cloudDraftVersionRef.current = remote.version;
+          }
+        }
+        const { merged, stats } = baseData
+          ? smartMergeB50(baseData, fresh)
+          : {
+              merged: fresh,
+              stats: {
+                matchedSongs: 0,
+                customizedPreserved: 0,
+                addedSongs: fresh.b35.length + fresh.b15.length,
+                removedSongs: 0,
+              },
+            };
+        suppressNextCloudSaveRef.current = true;
+        setData(merged);
+        setSelectedSlideId(null);
+        setSelectedKey("");
+        try {
+          localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(merged));
+        } catch {
+          // ignore
+        }
+        if (opts.sessionToken) {
+          await pushDraftToCloudNow(merged, { tokenOverride: opts.sessionToken });
+        }
+        const okMsg =
+          stats.customizedPreserved > 0
+            ? `已同步最新 B50（保留 ${stats.customizedPreserved} 首单曲微调，新增 ${stats.addedSongs} 首）`
+            : `已同步最新 B50（更新 ${stats.matchedSongs} 首，新增 ${stats.addedSongs} 首）`;
+        setSaveStatus(okMsg);
+        notify(okMsg, "success");
+        return;
+      }
+
+      const localDraft = loadSavedDraftSync();
+      const finalData = localDraft ? smartMergeB50(localDraft, fresh).merged : fresh;
+      suppressNextCloudSaveRef.current = Boolean(opts.sessionToken);
+      setData(finalData);
+      setSelectedSlideId(null);
+      setSelectedKey("");
+      try {
+        localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(finalData));
+      } catch {
+        // ignore
+      }
+      if (opts.sessionToken) {
+        await pushDraftToCloudNow(finalData, { tokenOverride: opts.sessionToken, force: true });
+      }
+      const okMsg =
+        opts.intent === "login"
+          ? `已登录并导入 ${label} 的 B50 成绩`
+          : `已从 maimai score hub 导入 ${label} 的 B50 成绩`;
+      setSaveStatus(okMsg);
+      notify(okMsg, "success");
+      markOnboardingSeen();
+      scheduleTourIfNeeded(false);
+    },
+    [adapter, markOnboardingSeen, notify, pushDraftToCloudNow, scheduleTourIfNeeded],
+  );
+
   const processMshOAuthCallback = useCallback(
     (code: string | null, returnedState: string | null, oauthError: string | null, oauthErrorDesc: string | null) => {
       const rawIntent = sessionStorage.getItem(MSH_OAUTH_INTENT_KEY);
@@ -810,7 +918,7 @@ export default function App() {
 
           if (intent === "login" && sessionToken) {
             const draft = await adapter.getCloudDraft(sessionToken).catch(() => null);
-            if (draft?.exists && draft.b50) {
+            if (draft?.exists && draft.b50 && hasB50Songs(draft.b50)) {
               applyCloudDraftToWorkspace(draft.b50, draft.version, draft.updatedAt);
               const msg = `已登录并恢复云端草稿（${userName}）`;
               setSaveStatus(msg);
@@ -820,85 +928,53 @@ export default function App() {
               return;
             }
 
-            const { data: fresh, label } = await fetchMshOAuthB50(accessToken);
-            const localDraft = loadSavedDraftSync();
-            const finalData = localDraft ? smartMergeB50(localDraft, fresh).merged : fresh;
-            suppressNextCloudSaveRef.current = true;
-            setData(finalData);
-            setSelectedSlideId(null);
-            setSelectedKey("");
-            try {
-              localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(finalData));
-            } catch {
-              // ignore
+            const { data: fresh, label, syncStatus } = await fetchMshOAuthB50(accessToken);
+            if (!hasB50Songs(fresh)) {
+              setPendingMshSync({
+                accessToken,
+                intent: "login",
+                userName: label || userName,
+                sessionToken,
+                initialSyncStatus: syncStatus,
+              });
+              setSaveStatus("正在等待主站同步 B50 成绩...");
+              return;
             }
-            await pushDraftToCloudNow(finalData, { tokenOverride: sessionToken, force: true });
-            const okMsg = `已登录并导入 ${label} 的 B50 成绩`;
-            setSaveStatus(okMsg);
-            notify(okMsg, "success");
-            markOnboardingSeen();
-            scheduleTourIfNeeded(false);
+            await applyFetchedMshB50(fresh, label, { intent: "login", sessionToken });
             return;
           }
 
           if (intent === "sync") {
-            const { data: fresh } = await fetchMshOAuthB50(accessToken);
-            let baseData = latestDataRef.current ?? loadSavedDraftSync();
-            if (!baseData && sessionToken) {
-              const remote = await adapter.getCloudDraft(sessionToken).catch(() => null);
-              if (remote?.exists && remote.b50) {
-                baseData = normalizeB50Json(remote.b50);
-                cloudDraftVersionRef.current = remote.version;
-              }
+            const { data: fresh, label, syncStatus } = await fetchMshOAuthB50(accessToken);
+            if (!hasB50Songs(fresh)) {
+              setPendingMshSync({
+                accessToken,
+                intent: "sync",
+                userName: label || userName,
+                sessionToken,
+                initialSyncStatus: syncStatus,
+              });
+              setSaveStatus("主站暂未查到 B50 成绩，等待同步中...");
+              return;
             }
-            const { merged, stats } = baseData
-              ? smartMergeB50(baseData, fresh)
-              : {
-                  merged: fresh,
-                  stats: { matchedSongs: 0, customizedPreserved: 0, addedSongs: fresh.b35.length + fresh.b15.length, removedSongs: 0 },
-                };
-            suppressNextCloudSaveRef.current = true;
-            setData(merged);
-            setSelectedSlideId(null);
-            setSelectedKey("");
-            try {
-              localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(merged));
-            } catch {
-              // ignore
-            }
-            if (sessionToken) {
-              await pushDraftToCloudNow(merged, { tokenOverride: sessionToken });
-            }
-            const okMsg =
-              stats.customizedPreserved > 0
-                ? `已同步最新 B50（保留 ${stats.customizedPreserved} 首单曲微调，新增 ${stats.addedSongs} 首）`
-                : `已同步最新 B50（更新 ${stats.matchedSongs} 首，新增 ${stats.addedSongs} 首）`;
-            setSaveStatus(okMsg);
-            notify(okMsg, "success");
+            await applyFetchedMshB50(fresh, label, { intent: "sync", sessionToken });
             return;
           }
 
           // Standard import intent
-          const { data: imported, label } = await fetchMshOAuthB50(accessToken);
-          const existingSaved = loadSavedDraftSync();
-          const finalData = existingSaved ? smartMergeB50(existingSaved, imported).merged : imported;
-          suppressNextCloudSaveRef.current = Boolean(sessionToken);
-          setData(finalData);
-          setSelectedSlideId(null);
-          setSelectedKey("");
-          try {
-            localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(finalData));
-          } catch {
-            // ignore
+          const { data: imported, label, syncStatus } = await fetchMshOAuthB50(accessToken);
+          if (!hasB50Songs(imported)) {
+            setPendingMshSync({
+              accessToken,
+              intent: "import",
+              userName: label || userName,
+              sessionToken,
+              initialSyncStatus: syncStatus,
+            });
+            setSaveStatus("主站暂未查到 B50 成绩，等待同步中...");
+            return;
           }
-          if (sessionToken) {
-            await pushDraftToCloudNow(finalData, { tokenOverride: sessionToken, force: true });
-          }
-          const okMsg = `已从 maimai score hub 导入 ${label} 的 B50 成绩`;
-          setSaveStatus(okMsg);
-          notify(okMsg, "success");
-          markOnboardingSeen();
-          scheduleTourIfNeeded(false);
+          await applyFetchedMshB50(imported, label, { intent: "import", sessionToken });
         })
         .catch((err) => {
           const errMsg = (err as Error).message || String(err);
@@ -910,7 +986,14 @@ export default function App() {
           if (isCloudIntent) setCloudAuthLoading(false);
         });
     },
-    [adapter, applyCloudDraftToWorkspace, markOnboardingSeen, notify, pushDraftToCloudNow, scheduleTourIfNeeded],
+    [
+      adapter,
+      applyCloudDraftToWorkspace,
+      applyFetchedMshB50,
+      markOnboardingSeen,
+      notify,
+      scheduleTourIfNeeded,
+    ],
   );
 
   const processGitHubOAuthCallback = useCallback(
@@ -1121,9 +1204,12 @@ export default function App() {
       const saved = localStorage.getItem(DRAFT_STORAGE_KEY);
       if (saved) {
         try {
-          setData(normalizeB50Json(JSON.parse(saved)));
-          setSaveStatus("已恢复本地草稿");
-          return;
+          const parsed = normalizeB50Json(JSON.parse(saved));
+          if (hasB50Songs(parsed)) {
+            setData(parsed);
+            setSaveStatus("已恢复本地草稿");
+            return;
+          }
         } catch {
           // ignore corrupted draft
         }
@@ -2355,7 +2441,52 @@ export default function App() {
 
       <ToastBar toast={toast} onClose={() => setToast(null)} offsetForMobileDock={isMobile} />
 
-      {showImport && (
+      {pendingMshSync && (
+        <MshSyncWaitModal
+          pending={pendingMshSync}
+          onResolved={(fresh, label) => {
+            const current = pendingMshSync;
+            setPendingMshSync(null);
+            const normalizedIntent: "login" | "sync" | "import" =
+              current.intent === "sync"
+                ? "sync"
+                : current.intent === "import"
+                  ? "import"
+                  : "login";
+            void applyFetchedMshB50(fresh, label, {
+              intent: normalizedIntent,
+              sessionToken: current.sessionToken || cloudTokenRef.current,
+            });
+          }}
+          onReauthorize={() => {
+            setPendingMshSync(null);
+            handleSyncLatestB50();
+          }}
+          onOpenImport={() => {
+            setPendingMshSync(null);
+            setIsOnboardingImport(false);
+            setShowImport(true);
+          }}
+          onUseSampleData={() => {
+            setPendingMshSync(null);
+            suppressNextCloudSaveRef.current = true;
+            if (!hasB50Songs(latestDataRef.current)) {
+              void loadSampleData();
+            }
+            markOnboardingSeen();
+            notify("已加载示例数据，可随时在右上角账号菜单同步主站成绩", "info");
+          }}
+          onClose={() => {
+            setPendingMshSync(null);
+            if (!hasB50Songs(latestDataRef.current)) {
+              suppressNextCloudSaveRef.current = true;
+              void loadSampleData();
+            }
+          }}
+        />
+      )}
+
+      {showImport && !pendingMshSync && (
         <Suspense fallback={null}>
           <ImportModal
             adapter={adapter}
@@ -2375,10 +2506,10 @@ export default function App() {
         </Suspense>
       )}
 
-      {showTour && !showImport && (
+      {showTour && !showImport && !pendingMshSync && (
         <Suspense fallback={null}>
           <OnboardingTour
-            open={showTour && !showImport}
+            open={showTour && !showImport && !pendingMshSync}
             onEnterStep={handleTourEnterStep}
             onClose={handleCloseTour}
           />
