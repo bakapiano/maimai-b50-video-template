@@ -45,7 +45,7 @@ const OSS_ACCESS_KEY_ID = requiredEnv("OSS_ACCESS_KEY_ID");
 const OSS_ACCESS_KEY_SECRET = requiredEnv("OSS_ACCESS_KEY_SECRET");
 
 const WORKER_ID = process.env.CLOUD_WORKER_ID?.trim() || `macmini-m4-${hostname()}`;
-const CONCURRENCY = Math.max(1, Math.min(8, Number(process.env.CLOUD_WORKER_CONCURRENCY || 3)));
+const CONCURRENCY = Math.max(1, Math.min(8, Number(process.env.CLOUD_WORKER_CONCURRENCY || 2)));
 const REQUESTED_ENCODER = process.env.CLOUD_WORKER_ENCODER?.trim() || "auto";
 const FFMPEG_PRESET = process.env.CLOUD_WORKER_PRESET?.trim() || "veryfast";
 // Cloud VideoToolbox quality (-q:v 46 ≈ 5.0 Mbps @ 1080p60, ~377 MB for 50 songs)

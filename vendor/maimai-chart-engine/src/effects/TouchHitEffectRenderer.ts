@@ -339,13 +339,13 @@ export class TouchHitEffectRenderer extends BaseRenderer {
         sizePx / 2,
       );
       this.drawStarFrame(sctx, 0, 0, STAR_SPRITE_REF_OUTER_R, 0, color, 1, frame as StarFrame);
-      sprites.push(sprite);
       const idx = frame;
-      freezeCanvasForDraw(sprite, (img) => {
+      const frozen = freezeCanvasForDraw(sprite, (img) => {
         if (this.starSpriteBasis === basis && this.starSprites?.[idx] === sprite) {
           this.starSprites[idx] = img;
         }
       });
+      sprites.push(frozen);
     }
     this.starSprites = sprites;
     this.starSpriteBasis = basis;

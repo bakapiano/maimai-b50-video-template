@@ -98,6 +98,14 @@ export class SlideRenderer extends BaseRenderer {
   private trackStagingCtx: CanvasRenderingContext2D | null = null;
   private trackBuildJob: TrackBuildJob | null = null;
   private visibleTrackEntries: StableTrackEntry[] = [];
+  private directTrackRender = false;
+
+  setDirectTrackRender(enabled: boolean): void {
+    this.directTrackRender = enabled;
+    if (enabled) {
+      this.invalidateTrackLayer();
+    }
+  }
 
   // 过滤分段几何与时序参数完全相同的重复路径，同参路径仅保留首条
   private getRenderPathIndexes(note: SlideNote): number[] {
@@ -629,7 +637,17 @@ export class SlideRenderer extends BaseRenderer {
     }
     this.lastTrackRenderTimeMs = currentTimeMs;
     if (entries.length === 0) {
-      this.invalidateTrackLayer();
+      if (!this.directTrackRender) this.invalidateTrackLayer();
+      return;
+    }
+
+    // In Node `@napi-rs/canvas` offline rendering, building a 664x664 offscreen `trackLayer`
+    // and calling `encodeSync("png")` on every slide fade/step change burns ~6s per dense song.
+    // Drawing directly onto `mainCtx` reuses cached `Path2D` arrow geometry at <0.4 ms/frame!
+    if (this.directTrackRender) {
+      for (const entry of entries) {
+        this.renderSlide(entry.note, currentBeat, currentTimeMs, "tracks", entry.isSimultaneous);
+      }
       return;
     }
 

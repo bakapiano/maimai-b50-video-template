@@ -15,6 +15,7 @@ import { CHANNELS, SAMPLE_RATE, renderMixedClipAudio } from "./audio";
 import {
   buildTransitionKeyframeArgs,
   buildVideoEncoderArgs,
+  resolveAudioEncoder,
   supportsFfmpegRoiOverlay,
   type ResolvedVideoEncoder,
   type VideoEncoderId,
@@ -56,6 +57,7 @@ interface LedSpriteBank {
 }
 
 const ledSpriteBankCache = new Map<string, Promise<LedSpriteBank>>();
+const mainRendererCache = new Map<string, MainRenderer>();
 
 async function getOrBakeLedSpriteBank(
   loadedSkin: LoadedSkin,
@@ -472,16 +474,35 @@ export async function renderSingleClip(opts: {
   const ledBankPromise = chart ? getOrBakeLedSpriteBank(loadedSkin, fullStageMetrics) : Promise.resolve(null);
 
   if (chart && directTargetCtx) {
+    const sensorImagePath = join(opts.assetRoot, "assets", "chart", "sensor.webp");
+    const externalCircleMask = Boolean(
+      metrics.clipCircle && (useRoi ? roiCornerMaskImg : fullCornerMaskImg),
+    );
     const directCanvasProxy = {
       width: metrics.chartSize,
       height: metrics.chartSize,
       getContext: () => directTargetCtx,
     };
-    renderer = new MainRenderer(directCanvasProxy as unknown as HTMLCanvasElement, {
-      sensorImagePath: join(opts.assetRoot, "assets", "chart", "sensor.webp"),
-      showStatistics: false,
-    });
-    renderer.resizeToSize(metrics.chartSize, 1);
+    const rendererKey = `${metrics.chartSize}|${sensorImagePath}`;
+    const cachedRenderer = mainRendererCache.get(rendererKey);
+    if (cachedRenderer) {
+      renderer = cachedRenderer;
+      renderer.rebindTarget(
+        directCanvasProxy as unknown as HTMLCanvasElement,
+        directTargetCtx as unknown as CanvasRenderingContext2D,
+        { directTrackRender: true, externalCircleMask },
+      );
+    } else {
+      renderer = new MainRenderer(directCanvasProxy as unknown as HTMLCanvasElement, {
+        sensorImagePath,
+        showStatistics: false,
+        directTrackRender: true,
+        externalCircleMask,
+      });
+      renderer.resizeToSize(metrics.chartSize, 1);
+      await renderer.waitForAssetsReady();
+      mainRendererCache.set(rendererKey, renderer);
+    }
     renderer.setHiSpeed(hiSpeed);
     renderer.setAlwaysKeepHiSpeed(false);
     renderer.setSlideDelay(0);
@@ -494,7 +515,6 @@ export async function renderSingleClip(opts: {
     renderer.setNormalColorBreakSlide(false);
     renderer.setShowFireworks(opts.settings.showFireworks ?? true);
     renderer.setShowHitEffect(opts.settings.showHitEffect ?? true);
-    await renderer.waitForAssetsReady();
     timeline = new TimingTimeline(chart.bpm, chart.bpmEvents);
   }
   const ledSpriteBank = await ledBankPromise;
@@ -504,6 +524,7 @@ export async function renderSingleClip(opts: {
     clipDurationSec,
     opts.settings.transitionDurationSec,
   );
+  const audioEncoder = resolveAudioEncoder();
   let ffmpegArgs: string[];
   if (canUseFfmpegOverlay && tempBgRgbaPath) {
     const denom = Math.max(1, totalFrames - 1);
@@ -556,7 +577,7 @@ export async function renderSingleClip(opts: {
       ...videoEncoderArgs,
       ...transitionKeyframeArgs,
       "-c:a",
-      "aac",
+      audioEncoder,
       "-b:a",
       "192k",
       "-movflags",
@@ -591,7 +612,7 @@ export async function renderSingleClip(opts: {
       ...videoEncoderArgs,
       ...transitionKeyframeArgs,
       "-c:a",
-      "aac",
+      audioEncoder,
       "-b:a",
       "192k",
       "-movflags",

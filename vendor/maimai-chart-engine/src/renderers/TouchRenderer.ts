@@ -208,13 +208,13 @@ export class TouchRenderer extends BaseRenderer {
     } finally {
       this.context.ctx = mainCtx;
     }
-    this.touchPetalSprites.set(key, sprite);
-    freezeCanvasForDraw(sprite, (img) => {
+    const frozen = freezeCanvasForDraw(sprite, (img) => {
       if (this.touchSpriteBasis === basis && this.touchPetalSprites.get(key) === sprite) {
         this.touchPetalSprites.set(key, img);
       }
     });
-    return sprite;
+    this.touchPetalSprites.set(key, frozen);
+    return frozen;
   }
 
   private createTouchHoldPetalGradient(
@@ -302,14 +302,14 @@ export class TouchRenderer extends BaseRenderer {
       ctx.fillRect(dx > 0 ? 0 : -half, dy > 0 ? 0 : -half, half, half);
     }
 
-    this.touchHoldProgressSprite = sprite;
     this.touchHoldProgressBasis = basis;
-    freezeCanvasForDraw(sprite, (img) => {
+    const frozen = freezeCanvasForDraw(sprite, (img) => {
       if (this.touchHoldProgressBasis === basis && this.touchHoldProgressSprite === sprite) {
         this.touchHoldProgressSprite = img;
       }
     });
-    return sprite;
+    this.touchHoldProgressSprite = frozen;
+    return frozen;
   }
 
   getTouchApproachTimeMs(note: { hiSpeed?: number }): number {

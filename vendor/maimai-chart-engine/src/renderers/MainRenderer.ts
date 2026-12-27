@@ -59,6 +59,16 @@ const STAR_TAP_ROTATION_SPEED_RAD_PER_MS = (2 * Math.PI) / 1000;
 export interface MainRendererConfig {
   sensorImagePath?: string;
   showStatistics?: boolean;
+  /**
+   * Draw slide tracks directly onto the main canvas instead of caching an offscreen
+   * `trackLayer` (eliminates hundreds of 664x664 PNG encodes per song in Node `@napi-rs/canvas`).
+   */
+  directTrackRender?: boolean;
+  /**
+   * Skip inner circular `arc()+clip()` inside `renderFireworks`/`renderNotes` when the caller
+   * already applies a tighter opaque circular mask (`roiCornerMaskImg`) immediately after `renderFrame`.
+   */
+  externalCircleMask?: boolean;
 }
 
 /** renderFrame 分阶段性能打点，按执行顺序排列；total 统计整帧。 */
@@ -302,6 +312,8 @@ export class MainRenderer {
   private sensorLoadPromise: Promise<void> | null = null;
   private staticStageCache: DrawableSprite | null = null;
   private staticStageCacheBasis = "";
+  private directTrackRender = false;
+  private externalCircleMask = false;
 
   private backgroundVideo: HTMLVideoElement | null = null;
   private backgroundVideoCache: HTMLCanvasElement | null = null;
@@ -355,6 +367,8 @@ export class MainRenderer {
   constructor(canvas: HTMLCanvasElement, config: MainRendererConfig = {}) {
     this.canvas = canvas;
     this.sensorImagePath = config.sensorImagePath ?? "/assets/maimai/chart/sensor.webp";
+    this.directTrackRender = Boolean(config.directTrackRender);
+    this.externalCircleMask = Boolean(config.externalCircleMask);
 
     if (config.showStatistics === false) {
       this.config.showBpm = false;
@@ -382,6 +396,9 @@ export class MainRenderer {
 
     this.noteRenderer = new NoteRenderer(context);
     this.slideRenderer = new SlideRenderer(context, this.noteRenderer);
+    if (this.directTrackRender) {
+      this.slideRenderer.setDirectTrackRender(true);
+    }
     this.holdRenderer = new HoldRenderer(context);
     this.touchRenderer = new TouchRenderer(context);
     this.holdEffectRenderer = new HoldEffectRenderer(context);
@@ -401,6 +418,31 @@ export class MainRenderer {
       baseApproachTimeMs: BASE_APPROACH_TIME_MS,
       config: this.config,
     };
+  }
+
+  /**
+   * Rebinds the target canvas & 2D context while preserving all baked immutable sprites
+   * (`staticStageCache`, Note/Touch/HitEffect/Firework sprites) across clips in persistent workers.
+   */
+  rebindTarget(
+    canvas: HTMLCanvasElement,
+    ctx: CanvasRenderingContext2D,
+    opts?: { directTrackRender?: boolean; externalCircleMask?: boolean },
+  ): void {
+    this.canvas = canvas;
+    this.ctx = ctx;
+    if (typeof opts?.directTrackRender === "boolean") {
+      this.directTrackRender = opts.directTrackRender;
+      this.slideRenderer.setDirectTrackRender(this.directTrackRender);
+    }
+    if (typeof opts?.externalCircleMask === "boolean") {
+      this.externalCircleMask = opts.externalCircleMask;
+    }
+    this.preparedNotesRef = null;
+    this.timingTimelineChart = null;
+    this.timingTimeline = null;
+    this.slideRenderer.invalidateTrackLayer();
+    this.updateRenderersContext();
   }
 
   private updateRenderersContext(): void {
@@ -701,13 +743,13 @@ export class MainRenderer {
           octx.fill();
         }
       }
-      this.staticStageCache = off;
       this.staticStageCacheBasis = basis;
-      freezeCanvasForDraw(off, (img) => {
+      const frozen = freezeCanvasForDraw(off, (img) => {
         if (this.staticStageCacheBasis === basis && this.staticStageCache === off) {
           this.staticStageCache = img;
         }
       });
+      this.staticStageCache = frozen;
     }
     this.ctx.drawImage(this.staticStageCache, 0, 0, this.logicalSize, this.logicalSize);
     return true;
@@ -800,6 +842,14 @@ export class MainRenderer {
   ): void {
     if (!this.config.showFireworks) return;
     if (touches.length === 0) return;
+    if (!this.touchFireworkRenderer.hasActiveFirework(touches, timing.currentTimeMs)) {
+      return;
+    }
+
+    if (this.externalCircleMask) {
+      this.touchFireworkRenderer.renderTouchFireworks(touches, timing.currentTimeMs);
+      return;
+    }
 
     this.touchFireworkRenderer.warmFireworkResources();
     this.ctx.save();
@@ -820,11 +870,13 @@ export class MainRenderer {
     }
     this.profileMark("hud");
 
-    this.ctx.save();
-    // 裁剪至舞台内切圆：负流速 Note 从圈外进场，超出部分裁掉
-    this.ctx.beginPath();
-    this.ctx.arc(this.centerX, this.centerY, this.logicalSize / 2, 0, Math.PI * 2);
-    this.ctx.clip();
+    if (!this.externalCircleMask) {
+      this.ctx.save();
+      // 裁剪至舞台内切圆：负流速 Note 从圈外进场，超出部分裁掉
+      this.ctx.beginPath();
+      this.ctx.arc(this.centerX, this.centerY, this.logicalSize / 2, 0, Math.PI * 2);
+      this.ctx.clip();
+    }
 
     const {
       slides,
@@ -931,7 +983,9 @@ export class MainRenderer {
     }
     this.profileMark("effects");
 
-    this.ctx.restore();
+    if (!this.externalCircleMask) {
+      this.ctx.restore();
+    }
   }
 
   /** 供基准测试和回归测试调用，检查 Tap 精灵图裁剪是否越界（实现见 NoteRenderer）。 */

@@ -93,15 +93,15 @@ export class TouchFireworkRenderer extends BaseRenderer {
       spriteCtx.fill(path);
     }
 
-    this.fireworkWedgeSprite = sprite;
     this.fireworkSpriteBasis = basis;
     this.fireworkWedgeBitmap?.close();
     this.fireworkWedgeBitmap = null;
-    freezeCanvasForDraw(sprite, (img) => {
+    const frozen = freezeCanvasForDraw(sprite, (img) => {
       if (this.fireworkSpriteBasis === basis && this.fireworkWedgeSprite === sprite) {
         this.fireworkWedgeSprite = img;
       }
     });
+    this.fireworkWedgeSprite = frozen;
     if (typeof createImageBitmap === "function") {
       createImageBitmap(sprite)
         .then((bitmap) => {
@@ -126,7 +126,7 @@ export class TouchFireworkRenderer extends BaseRenderer {
         })
         .catch(() => {});
     }
-    return sprite;
+    return frozen;
   }
 
   /** 获取烟花图像源（优先使用 ImageBitmap，未就绪回退离屏 Canvas/Image）。 */
@@ -292,6 +292,24 @@ export class TouchFireworkRenderer extends BaseRenderer {
     }
 
     ctx.restore();
+  }
+
+  /** 快速检查当前时刻是否存在活跃烟花（O(log N)），避免无烟花帧做多余裁剪与预热。 */
+  hasActiveFirework(
+    touches: ReadonlyArray<TouchNote | TouchHoldStartNote>,
+    currentTimeMs: number,
+  ): boolean {
+    if (touches.length === 0) return false;
+    let lo = 0;
+    let hi = touches.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (fireworkTriggerMs(touches[mid]) <= currentTimeMs) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo <= 0) return false;
+    const ageMs = currentTimeMs - fireworkTriggerMs(touches[lo - 1]);
+    return ageMs >= 0 && ageMs < FIREWORK_DURATION_MS && ageMs / 1000 < FIREWORK_END_SEC;
   }
 
   /**

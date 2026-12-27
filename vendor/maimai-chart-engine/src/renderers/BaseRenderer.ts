@@ -52,20 +52,30 @@ export type DrawableSprite = HTMLCanvasElement | HTMLImageElement;
 export function freezeCanvasForDraw(
   canvas: HTMLCanvasElement,
   onReady?: (img: HTMLImageElement) => void,
-): HTMLCanvasElement {
+): DrawableSprite {
   const maybeNodeCanvas = canvas as unknown as { encodeSync?: (fmt: string) => Uint8Array };
-  if (!onReady || typeof maybeNodeCanvas.encodeSync !== "function" || typeof Image !== "function") {
+  if (typeof maybeNodeCanvas.encodeSync !== "function" || typeof Image !== "function") {
     return canvas;
   }
   try {
     const png = maybeNodeCanvas.encodeSync("png");
     const img = new Image();
-    img.onload = () => {
-      if (img.width > 0 && img.height > 0) {
-        onReady(img);
-      }
-    };
     (img as unknown as { src: Uint8Array }).src = png;
+    // In `@napi-rs/canvas`, assigning a Buffer/Uint8Array to `img.src` decodes synchronously
+    // (`img.width > 0` immediately), while `img.onload` is deferred to a later event-loop tick.
+    // Returning `img` synchronously guarantees Frame 0 and tight offline render loops use the
+    // frozen `SkImage` immediately instead of replaying `SkPicture` + `filter: blur()`.
+    if (img.width > 0 && img.height > 0) {
+      onReady?.(img);
+      return img;
+    }
+    if (onReady) {
+      img.onload = () => {
+        if (img.width > 0 && img.height > 0) {
+          onReady(img);
+        }
+      };
+    }
   } catch {
     // Keep original canvas if synchronous PNG encode fails
   }

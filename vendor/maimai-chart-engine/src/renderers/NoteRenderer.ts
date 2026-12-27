@@ -472,13 +472,13 @@ export class NoteRenderer extends BaseRenderer {
     } finally {
       this.context.ctx = mainCtx;
     }
-    this.tapSpriteCache.set(key, sprite);
-    freezeCanvasForDraw(sprite, (img) => {
+    const frozen = freezeCanvasForDraw(sprite, (img) => {
       if (this.tapSpriteBasis === basis && this.tapSpriteCache.get(key) === sprite) {
         this.tapSpriteCache.set(key, img);
       }
     });
-    return sprite;
+    this.tapSpriteCache.set(key, frozen);
+    return frozen;
   }
 
   /** 矢量绘制 Tap 各图层（离屏烘焙或 DDR 模式使用）。 */

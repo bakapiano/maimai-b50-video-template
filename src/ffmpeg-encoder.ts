@@ -15,8 +15,35 @@ export type ResolvedVideoEncoder = Exclude<VideoEncoderId, "auto">;
 export const VIDEO_TRACK_TIMESCALE = 15360;
 
 let cachedAutoEncoder: ResolvedVideoEncoder | null = null;
+let cachedAudioEncoder: "aac_at" | "aac" | null = null;
 let cachedSupportsRoiOverlay: boolean | null = null;
 let cachedSupportsXfade: boolean | null = null;
+
+/**
+ * Resolves the fastest available AAC audio encoder once per process.
+ * On macOS, Apple's native AudioToolbox (`aac_at`) is substantially faster and cleaner than FFmpeg's
+ * software `aac` encoder; all other platforms use standard `aac`.
+ */
+export function resolveAudioEncoder(): "aac_at" | "aac" {
+  if (cachedAudioEncoder !== null) return cachedAudioEncoder;
+  if (process.platform === "darwin") {
+    try {
+      const out = execFileSync("ffmpeg", ["-hide_banner", "-encoders"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 5000,
+      });
+      if (/\baac_at\b/.test(out)) {
+        cachedAudioEncoder = "aac_at";
+        return cachedAudioEncoder;
+      }
+    } catch {
+      // fall back to software aac
+    }
+  }
+  cachedAudioEncoder = "aac";
+  return cachedAudioEncoder;
+}
 
 /**
  * Probes once per process whether the active `ffmpeg` binary includes the `xfade` video filter

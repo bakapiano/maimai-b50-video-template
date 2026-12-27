@@ -216,12 +216,12 @@ export class TapHitEffectRenderer extends BaseRenderer {
     }
     if (coreBlurPx >= 0.5) offscreenCtx.filter = `blur(${coreBlurPx}px)`;
     offscreenCtx.stroke(path);
-    this.hitEffectShapeCache.set(cacheKey, sprite);
-    freezeCanvasForDraw(sprite, (img) => {
+    const frozen = freezeCanvasForDraw(sprite, (img) => {
       if (this.hitEffectShapeBasis === basis && this.hitEffectShapeCache.get(cacheKey) === sprite) {
         this.hitEffectShapeCache.set(cacheKey, img);
       }
     });
-    return sprite;
+    this.hitEffectShapeCache.set(cacheKey, frozen);
+    return frozen;
   }
 }
