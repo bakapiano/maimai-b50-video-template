@@ -21,10 +21,10 @@ import type {
 } from "./skin-types";
 
 export const DEFAULT_SKIN_FONT_SANS =
-  '"Resource Han Rounded CN", "Inter", "Noto Sans CJK SC", "Noto Sans CJK JP", "Microsoft YaHei", "PingFang SC", "Yu Gothic UI", "Segoe UI", "DejaVu Sans", sans-serif';
+  '"Resource Han Rounded CN", "Inter", "Noto Sans CJK SC", "Noto Sans CJK JP", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", "Yu Gothic UI", "Segoe UI", "DejaVu Sans", sans-serif';
 
 export const DEFAULT_SKIN_FONT_NUM =
-  '"Torus", "Resource Han Rounded CN", "Inter", "Segoe UI", "Noto Sans", "DejaVu Sans", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif';
+  '"Torus", "Resource Han Rounded CN", "Inter", "Segoe UI", "Noto Sans", "DejaVu Sans", "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", sans-serif';
 
 export const BUILTIN_SKIN_IDS: readonly ThemePresetId[] = [
   "maigen-prism",
