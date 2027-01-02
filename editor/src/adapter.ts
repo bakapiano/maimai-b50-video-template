@@ -211,6 +211,8 @@ export interface StartCloudRenderRequest {
   fps?: 60 | 30;
 }
 
+export type InAppBrowserKind = "wechat" | "qq" | null;
+
 export interface CloudDownloadUrlResult {
   url: string;
   expiresAt: string;
@@ -218,6 +220,7 @@ export interface CloudDownloadUrlResult {
   downloadCount?: number;
   maxDownloads?: number;
   reused?: boolean;
+  inAppBrowser?: InAppBrowserKind;
 }
 
 export interface DesktopOAuthPollResult {
@@ -938,6 +941,10 @@ function createAdapter(config: {
         downloadCount: json.downloadCount,
         maxDownloads: json.maxDownloads,
         reused: Boolean(json.reused),
+        inAppBrowser:
+          json.inAppBrowser === "wechat" || json.inAppBrowser === "qq"
+            ? json.inAppBrowser
+            : null,
       };
     },
 

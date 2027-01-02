@@ -37,6 +37,7 @@ import {
   type CloudServiceStatus,
   type CloudUserQuota,
   type DesktopStatus,
+  type InAppBrowserKind,
   type LocalRenderJobState,
   type StudioAdapter,
 } from "../adapter";
@@ -258,6 +259,44 @@ function formatExpiryClock(expiresAtMs: number): string {
   }
 }
 
+function detectRestrictedInAppBrowser(ua?: string): InAppBrowserKind {
+  const raw =
+    ua ?? (typeof navigator !== "undefined" ? navigator.userAgent : "");
+  if (!raw) return null;
+  if (/MicroMessenger|wxwork|WeCom/i.test(raw)) return "wechat";
+  if (/(?:\bQQ\/|\bTIM\/|\bQzone\/|\bV1_(?:IPH|AND)_SQ_)/i.test(raw)) return "qq";
+  return null;
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to legacy textarea selection for WKWebView / TBS
+    }
+  }
+  if (typeof document === "undefined") return false;
+  try {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.top = "-9999px";
+    textarea.style.left = "-9999px";
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    const copied = document.execCommand("copy");
+    textarea.remove();
+    return copied;
+  } catch {
+    return false;
+  }
+}
+
 export function ExportPage({
   adapter,
   data,
@@ -354,6 +393,11 @@ export function ExportPage({
     Record<string, SignedCloudLinkRecord>
   >(() => loadPersistedSignedCloudLinks());
   const [expandedLinkJobIds, setExpandedLinkJobIds] = useState<Record<string, boolean>>({});
+  const [inAppBrowser, setInAppBrowser] = useState<InAppBrowserKind>(() =>
+    detectRestrictedInAppBrowser(),
+  );
+  const inAppBrowserLabel =
+    inAppBrowser === "wechat" ? "微信" : inAppBrowser === "qq" ? "QQ" : "";
 
   useEffect(() => {
     try {
@@ -993,17 +1037,27 @@ export function ExportPage({
   };
 
   const handleCopyCloudLink = async (url: string) => {
-    try {
-      await navigator.clipboard.writeText(url);
-      onNotify("已复制下载链接（30 分钟内有效，仅限当前网络 IP）", "success");
-    } catch {
-      onNotify("复制失败，请右键或长按下方直链复制", "error");
+    const copied = await copyTextToClipboard(url);
+    if (copied) {
+      onNotify(
+        inAppBrowser
+          ? "已复制 30 分钟下载链接，请粘贴到 Safari 或系统浏览器打开下载"
+          : "已复制下载链接（30 分钟内有效，仅限当前网络 IP）",
+        "success",
+      );
+    } else {
+      onNotify("自动复制受限，请长按下方链接输入框全选复制", "error");
     }
   };
 
   const handleDownloadCloudMp4 = async (job: CloudJobView) => {
     const cached = signedCloudLinks[job.id];
     if (cached && cached.expiresAtMs - Date.now() > 15_000) {
+      if (inAppBrowser) {
+        setExpandedLinkJobIds((prev) => ({ ...prev, [job.id]: true }));
+        await handleCopyCloudLink(cached.url);
+        return;
+      }
       triggerAttachmentDownload(cached.url);
       onNotify("已复用有效下载链接重新开始下载（不重复扣次）", "success");
       return;
@@ -1014,6 +1068,10 @@ export function ExportPage({
     setCloudDownloadingId(job.id);
     try {
       const res = await adapter.requestCloudDownloadUrl(tok, job.id);
+      const effectiveInApp = res.inAppBrowser ?? inAppBrowser;
+      if (res.inAppBrowser && res.inAppBrowser !== inAppBrowser) {
+        setInAppBrowser(res.inAppBrowser);
+      }
       const parsedExp = res.expiresAt ? Date.parse(res.expiresAt) : Number.NaN;
       const expiresAtMs = Number.isFinite(parsedExp)
         ? parsedExp
@@ -1034,6 +1092,20 @@ export function ExportPage({
             : j,
         ),
       );
+
+      if (effectiveInApp) {
+        setExpandedLinkJobIds((prev) => ({ ...prev, [job.id]: true }));
+        const copied = await copyTextToClipboard(res.url);
+        const appLabel = effectiveInApp === "wechat" ? "微信" : "QQ";
+        onNotify(
+          copied
+            ? `检测到${appLabel}内置浏览器，已复制 30 分钟下载链接，请粘贴到系统浏览器下载`
+            : `检测到${appLabel}内置浏览器，请点击下方「复制链接」后粘贴到系统浏览器下载`,
+          "success",
+        );
+        return;
+      }
+
       triggerAttachmentDownload(res.url);
       onNotify(
         res.reused
@@ -2612,6 +2684,14 @@ export function ExportPage({
                       <div className="text-xs font-semibold text-foreground">
                         最近成品（24 小时内有效）
                       </div>
+                      {inAppBrowser && (
+                        <div
+                          data-testid="cloud-inapp-browser-warning"
+                          className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-[11px] leading-relaxed text-amber-800 dark:text-amber-200"
+                        >
+                          当前为{inAppBrowserLabel}内置浏览器，直接打开视频链接只会在线播放而无法保存。请点右上角菜单选择「在浏览器中打开」，或点击下方按钮获取 30 分钟直链后复制到 Safari / 系统浏览器下载。
+                        </div>
+                      )}
                       {completedCloudJobs.map((job) => {
                         const expired = Boolean(
                           job.expiresAt && !Number.isNaN(Date.parse(job.expiresAt)) && Date.parse(job.expiresAt) < Date.now(),
@@ -2670,6 +2750,8 @@ export function ExportPage({
                             >
                               {cloudDownloadingId === job.id ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : inAppBrowser ? (
+                                <Copy className="h-3.5 w-3.5" />
                               ) : (
                                 <Download className="h-3.5 w-3.5" />
                               )}
@@ -2680,9 +2762,13 @@ export function ExportPage({
                                     ? "下载次数已用完"
                                     : cloudDownloadingId === job.id
                                       ? "正在签发下载链接..."
-                                      : activeSignedLink
-                                        ? "重新下载 MP4（不扣次）"
-                                        : "下载 MP4"}
+                                      : inAppBrowser
+                                        ? activeSignedLink
+                                          ? "复制下载直链（不扣次）"
+                                          : "获取 30 分钟下载直链"
+                                        : activeSignedLink
+                                          ? "重新下载 MP4（不扣次）"
+                                          : "下载 MP4"}
                               </span>
                             </Button>
 
@@ -2695,45 +2781,74 @@ export function ExportPage({
                                   <span className="truncate">
                                     有效期至 {formatExpiryClock(activeSignedLink.expiresAtMs)}（仅当前网络可用）
                                   </span>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setExpandedLinkJobIds((prev) => ({
-                                        ...prev,
-                                        [job.id]: !prev[job.id],
-                                      }))
-                                    }
-                                    className="shrink-0 text-muted-foreground underline underline-offset-2 hover:text-foreground"
-                                  >
-                                    {expandedLinkJobIds[job.id] ? "收起" : "查看链接"}
-                                  </button>
+                                  {!inAppBrowser && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedLinkJobIds((prev) => ({
+                                          ...prev,
+                                          [job.id]: !prev[job.id],
+                                        }))
+                                      }
+                                      className="shrink-0 text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                                    >
+                                      {expandedLinkJobIds[job.id] ? "收起" : "查看链接"}
+                                    </button>
+                                  )}
                                 </div>
-                                <div className="flex items-center justify-between gap-2">
-                                  <a
-                                    href={activeSignedLink.url}
-                                    download={activeSignedLink.filename}
-                                    className="inline-flex min-w-0 items-center gap-1 font-medium text-emerald-600 underline underline-offset-2 hover:text-emerald-500 dark:text-emerald-400"
-                                  >
-                                    <Download className="h-3 w-3 shrink-0" />
-                                    <span className="truncate">手动点击下载 MP4（直链）</span>
-                                  </a>
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleCopyCloudLink(activeSignedLink.url)}
-                                    className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-secondary/70 px-2 py-0.5 text-[11px] text-foreground transition hover:bg-secondary"
-                                  >
-                                    <Copy className="h-3 w-3" />
-                                    <span>复制链接</span>
-                                  </button>
-                                </div>
-                                {expandedLinkJobIds[job.id] && (
-                                  <input
-                                    type="text"
-                                    readOnly
-                                    value={activeSignedLink.url}
-                                    onFocus={(e) => e.currentTarget.select()}
-                                    className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-[10px] text-muted-foreground focus:outline-none"
-                                  />
+                                {inAppBrowser ? (
+                                  <>
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="truncate text-[11px] font-medium text-foreground">
+                                        请粘贴到 Safari 或系统浏览器下载
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleCopyCloudLink(activeSignedLink.url)}
+                                        className="inline-flex shrink-0 items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-700 transition hover:bg-emerald-500/25 dark:text-emerald-300"
+                                      >
+                                        <Copy className="h-3 w-3" />
+                                        <span>复制链接</span>
+                                      </button>
+                                    </div>
+                                    <input
+                                      type="text"
+                                      readOnly
+                                      value={activeSignedLink.url}
+                                      onFocus={(e) => e.currentTarget.select()}
+                                      className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-[10px] text-muted-foreground focus:outline-none"
+                                    />
+                                  </>
+                                ) : (
+                                  <>
+                                    <div className="flex items-center justify-between gap-2">
+                                      <a
+                                        href={activeSignedLink.url}
+                                        download={activeSignedLink.filename}
+                                        className="inline-flex min-w-0 items-center gap-1 font-medium text-emerald-600 underline underline-offset-2 hover:text-emerald-500 dark:text-emerald-400"
+                                      >
+                                        <Download className="h-3 w-3 shrink-0" />
+                                        <span className="truncate">手动点击下载 MP4（直链）</span>
+                                      </a>
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleCopyCloudLink(activeSignedLink.url)}
+                                        className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-secondary/70 px-2 py-0.5 text-[11px] text-foreground transition hover:bg-secondary"
+                                      >
+                                        <Copy className="h-3 w-3" />
+                                        <span>复制链接</span>
+                                      </button>
+                                    </div>
+                                    {expandedLinkJobIds[job.id] && (
+                                      <input
+                                        type="text"
+                                        readOnly
+                                        value={activeSignedLink.url}
+                                        onFocus={(e) => e.currentTarget.select()}
+                                        className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-[10px] text-muted-foreground focus:outline-none"
+                                      />
+                                    )}
+                                  </>
                                 )}
                               </div>
                             )}

@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   authenticateCloudSession,
   DEFAULT_DOWNLOAD_URL_TTL_SECONDS,
+  detectInAppBrowser,
   signEdgeDownloadUrl,
 } from "./cloud-auth.js";
 import {
@@ -630,6 +631,8 @@ export class CloudRouter {
           nowMs,
         });
 
+        const inAppBrowser = detectInAppBrowser(req.headers["user-agent"]);
+
         this.deps.sendJson(req, res, 200, {
           url: signed.url,
           expiresAt: signed.expiresAt,
@@ -637,6 +640,7 @@ export class CloudRouter {
           downloadCount: job.download_count,
           maxDownloads: job.max_downloads,
           reused: reusedGrant,
+          inAppBrowser,
         });
         return true;
       }

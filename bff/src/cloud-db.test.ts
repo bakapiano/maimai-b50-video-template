@@ -6,6 +6,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import {
+  detectInAppBrowser,
   hashCloudSessionToken,
   resolveSessionFromToken,
   signBffJwt,
@@ -443,6 +444,38 @@ describe("CloudDb queue, quotas, leases, download limits & EdgeScript signing", 
         clientIp: "1.2.3.4",
         edgeSecret: "secret",
       }),
+    );
+
+    // Real WeChat / QQ in-app WebView User-Agent detection
+    assert.equal(
+      detectInAppBrowser(
+        "Mozilla/5.0 (Linux; Android 16; 24117RK2CC) AppleWebKit/537.36 Chrome/138.0.0.0 Mobile Safari/537.36 MMWEBID/0000 MicroMessenger/8.0.56 WeChat/arm64",
+      ),
+      "wechat",
+    );
+    assert.equal(
+      detectInAppBrowser(
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 QQ/9.3.25.6020 V1_IPH_SQ_9.3.25.6020 NetType/WIFI",
+      ),
+      "qq",
+    );
+    assert.equal(
+      detectInAppBrowser(
+        "Mozilla/5.0 (Linux; Android 16; 24117RK2CC; wv) MQQBrowser/6.2 TBS/047935 Mobile Safari/537.36 V1_AND_SQ_9.3.25_15220_YYB_D QQ/9.3.25.38950",
+      ),
+      "qq",
+    );
+    assert.equal(
+      detectInAppBrowser(
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Version/27.3.1 Mobile/15E148 Safari/604.1",
+      ),
+      null,
+    );
+    assert.equal(
+      detectInAppBrowser(
+        "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 MQQBrowser/14.0 Mobile Safari/537.36",
+      ),
+      null,
     );
   });
 
