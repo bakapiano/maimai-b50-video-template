@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronLeft,
   Cloud,
+  Copy,
   Cpu,
   Download,
   ExternalLink,
@@ -298,6 +299,48 @@ export function ExportPage({
   const [cloudSubmitting, setCloudSubmitting] = useState(false);
   const [cloudCancellingId, setCloudCancellingId] = useState<string | null>(null);
   const [cloudDownloadingId, setCloudDownloadingId] = useState<string | null>(null);
+  const [signedCloudLinks, setSignedCloudLinks] = useState<
+    Record<string, { url: string; expiresAtMs: number; filename: string }>
+  >({});
+
+  useEffect(() => {
+    const entries = Object.entries(signedCloudLinks);
+    if (entries.length === 0) return;
+    const now = Date.now();
+    let nextExpiryDelay = Number.POSITIVE_INFINITY;
+    let hasExpired = false;
+    for (const [, link] of entries) {
+      const remaining = link.expiresAtMs - 15_000 - now;
+      if (remaining <= 0) {
+        hasExpired = true;
+      } else if (remaining < nextExpiryDelay) {
+        nextExpiryDelay = remaining;
+      }
+    }
+    if (hasExpired) {
+      setSignedCloudLinks((prev) => {
+        const curNow = Date.now();
+        const next: typeof prev = {};
+        for (const [id, link] of Object.entries(prev)) {
+          if (link.expiresAtMs - curNow > 15_000) next[id] = link;
+        }
+        return next;
+      });
+      return;
+    }
+    if (!Number.isFinite(nextExpiryDelay)) return;
+    const timer = window.setTimeout(() => {
+      setSignedCloudLinks((prev) => {
+        const curNow = Date.now();
+        const next: typeof prev = {};
+        for (const [id, link] of Object.entries(prev)) {
+          if (link.expiresAtMs - curNow > 15_000) next[id] = link;
+        }
+        return next;
+      });
+    }, Math.max(500, nextExpiryDelay + 250));
+    return () => window.clearTimeout(timer);
+  }, [signedCloudLinks]);
   const [cloudLoggingIn, setCloudLoggingIn] = useState(false);
   const [cloudEtaSyncedAt, setCloudEtaSyncedAt] = useState<number>(() => Date.now());
   const [cloudEtaElapsedSec, setCloudEtaElapsedSec] = useState<number>(0);
@@ -875,12 +918,44 @@ export function ExportPage({
     }
   };
 
+  const triggerAttachmentDownload = (url: string) => {
+    // export-cdn responds with Content-Disposition: attachment; top-level
+    // navigation avoids Safari's async target="_blank" popup blocker without
+    // unloading the SPA.
+    window.location.assign(url);
+  };
+
+  const handleCopyCloudLink = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      onNotify("已复制下载链接（10 分钟内有效，仅限当前网络 IP）", "success");
+    } catch {
+      onNotify("复制失败，请右键或长按下方直链复制", "error");
+    }
+  };
+
   const handleDownloadCloudMp4 = async (job: CloudJobView) => {
+    const cached = signedCloudLinks[job.id];
+    if (cached && cached.expiresAtMs - Date.now() > 15_000) {
+      triggerAttachmentDownload(cached.url);
+      onNotify("已复用有效下载链接重新开始下载（不重复扣次）", "success");
+      return;
+    }
+
     const tok = cloudToken.trim();
     if (!tok) return;
     setCloudDownloadingId(job.id);
     try {
       const res = await adapter.requestCloudDownloadUrl(tok, job.id);
+      const parsedExp = res.expiresAt ? Date.parse(res.expiresAt) : Number.NaN;
+      const expiresAtMs = Number.isFinite(parsedExp)
+        ? parsedExp
+        : Date.now() + 10 * 60 * 1000;
+      const filename = job.outputFilename || "b50.mp4";
+      setSignedCloudLinks((prev) => ({
+        ...prev,
+        [job.id]: { url: res.url, expiresAtMs, filename },
+      }));
       setCloudJobs((prev) =>
         prev.map((j) =>
           j.id === job.id
@@ -892,15 +967,8 @@ export function ExportPage({
             : j,
         ),
       );
-      const a = document.createElement("a");
-      a.href = res.url;
-      a.rel = "noreferrer";
-      a.target = "_blank";
-      a.download = job.outputFilename || "b50.mp4";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      onNotify("已签发 10 分钟专属高速下载链接", "success");
+      triggerAttachmentDownload(res.url);
+      onNotify("已开始下载（如未自动开始，可点击下方直链或复制链接，10 分钟内有效）", "success");
     } catch (err) {
       onNotify((err as Error).message || String(err), "error");
     } finally {
@@ -2478,9 +2546,14 @@ export function ExportPage({
                         );
                         const relTime = formatRelativeCreatedAt(job.createdAt);
                         const sizeStr = formatBytesMb(job.outputSizeBytes);
+                        const rawCachedLink = signedCloudLinks[job.id];
+                        const activeSignedLink =
+                          rawCachedLink && rawCachedLink.expiresAtMs - Date.now() > 15_000
+                            ? rawCachedLink
+                            : null;
                         const downloadDisabled =
                           expired ||
-                          job.remainingDownloads <= 0 ||
+                          (!activeSignedLink && job.remainingDownloads <= 0) ||
                           !cloudStatus?.egressAvailable ||
                           cloudDownloadingId === job.id;
 
@@ -2531,13 +2604,39 @@ export function ExportPage({
                               <span>
                                 {expired
                                   ? "成品已过期"
-                                  : job.remainingDownloads <= 0
+                                  : !activeSignedLink && job.remainingDownloads <= 0
                                     ? "下载次数已用完"
                                     : cloudDownloadingId === job.id
                                       ? "正在签发下载链接..."
-                                      : "下载 MP4"}
+                                      : activeSignedLink
+                                        ? "重新下载 MP4（不扣次）"
+                                        : "下载 MP4"}
                               </span>
                             </Button>
+
+                            {activeSignedLink && !expired && (
+                              <div
+                                data-testid={`cloud-download-fallback-${job.id}`}
+                                className="flex items-center justify-between gap-2 rounded-md border border-emerald-500/25 bg-background/60 px-2.5 py-1.5 text-[11px]"
+                              >
+                                <a
+                                  href={activeSignedLink.url}
+                                  download={activeSignedLink.filename}
+                                  className="inline-flex min-w-0 items-center gap-1 font-medium text-emerald-600 underline underline-offset-2 hover:text-emerald-500 dark:text-emerald-400"
+                                >
+                                  <Download className="h-3 w-3 shrink-0" />
+                                  <span className="truncate">手动点击下载 MP4（直链）</span>
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyCloudLink(activeSignedLink.url)}
+                                  className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-secondary/70 px-2 py-0.5 text-[11px] text-foreground transition hover:bg-secondary"
+                                >
+                                  <Copy className="h-3 w-3" />
+                                  <span>复制链接</span>
+                                </button>
+                              </div>
+                            )}
                           </div>
                         );
                       })}
