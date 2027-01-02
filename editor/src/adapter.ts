@@ -217,6 +217,7 @@ export interface CloudDownloadUrlResult {
   remainingDownloads: number;
   downloadCount?: number;
   maxDownloads?: number;
+  reused?: boolean;
 }
 
 export interface DesktopOAuthPollResult {
@@ -936,6 +937,7 @@ function createAdapter(config: {
           typeof json.remainingDownloads === "number" ? json.remainingDownloads : 0,
         downloadCount: json.downloadCount,
         maxDownloads: json.maxDownloads,
+        reused: Boolean(json.reused),
       };
     },
 

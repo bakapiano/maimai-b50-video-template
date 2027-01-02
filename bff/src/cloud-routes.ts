@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import {
   authenticateCloudSession,
+  DEFAULT_DOWNLOAD_URL_TTL_SECONDS,
   signEdgeDownloadUrl,
 } from "./cloud-auth.js";
 import {
@@ -600,11 +601,23 @@ export class CloudRouter {
         }
 
         const clientIp = extractClientIp(req);
-        const { job, remainingDownloads } = this.deps.db.consumeDownloadGrant(
-          jobId,
-          session.user_sub,
-          clientIp,
-        );
+        const nowMs = Date.now();
+        const windowMs = DEFAULT_DOWNLOAD_URL_TTL_SECONDS * 1000;
+        const { job, remainingDownloads, reusedGrant, grantCreatedAt } =
+          this.deps.db.consumeDownloadGrant(
+            jobId,
+            session.user_sub,
+            clientIp,
+            nowMs,
+            windowMs,
+          );
+
+        const effectiveTtlSeconds = reusedGrant
+          ? Math.max(
+              60,
+              Math.ceil((grantCreatedAt + windowMs - nowMs) / 1000),
+            )
+          : DEFAULT_DOWNLOAD_URL_TTL_SECONDS;
 
         const signed = signEdgeDownloadUrl({
           baseUrl,
@@ -612,8 +625,9 @@ export class CloudRouter {
           clientIp,
           edgeSecret,
           aliauthKey,
-          ttlSeconds: 600,
+          ttlSeconds: effectiveTtlSeconds,
           aliauthDeltaSeconds: 300,
+          nowMs,
         });
 
         this.deps.sendJson(req, res, 200, {
@@ -622,6 +636,7 @@ export class CloudRouter {
           remainingDownloads,
           downloadCount: job.download_count,
           maxDownloads: job.max_downloads,
+          reused: reusedGrant,
         });
         return true;
       }

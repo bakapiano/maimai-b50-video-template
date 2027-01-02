@@ -301,6 +301,9 @@ function buildSessionCookieHeader(
   return parts.join("; ");
 }
 
+export const DEFAULT_DOWNLOAD_URL_TTL_SECONDS = 1800; // 30 minutes
+export const MAX_DOWNLOAD_URL_TTL_SECONDS = 3600; // 60 minutes hard cap
+
 /**
  * Pure helper to generate Aliyun CDN EdgeScript IP-bound download URL (and optional Type-A aliauth).
  * EdgeScript checks: md5(uri + '-' + exp + '-' + clientIp + '-' + edgeSecret)
@@ -324,7 +327,13 @@ export function signEdgeDownloadUrl(input: {
   }
   const pathname = `/${cleanKey}`;
   const nowSec = Math.floor((input.nowMs ?? Date.now()) / 1000);
-  const ttl = Math.max(60, Math.min(900, input.ttlSeconds ?? 600));
+  const ttl = Math.max(
+    60,
+    Math.min(
+      MAX_DOWNLOAD_URL_TTL_SECONDS,
+      input.ttlSeconds ?? DEFAULT_DOWNLOAD_URL_TTL_SECONDS,
+    ),
+  );
   const exp = nowSec + ttl;
   const sig = crypto
     .createHash("md5")

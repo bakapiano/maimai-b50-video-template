@@ -1205,7 +1205,13 @@ export class CloudDb {
     userSub: string,
     clientIp: string,
     now = Date.now(),
-  ): { job: CloudJobRow; remainingDownloads: number } {
+    idempotencyWindowMs = 30 * 60 * 1000,
+  ): {
+    job: CloudJobRow;
+    remainingDownloads: number;
+    reusedGrant: boolean;
+    grantCreatedAt: number;
+  } {
     return this.runTransaction(() => {
       const row = this.getJobById(jobId);
       if (!row || row.user_sub !== userSub) {
@@ -1217,6 +1223,31 @@ export class CloudDb {
       if (row.expires_at != null && row.expires_at <= now) {
         throw new CloudDbError(410, "VIDEO_EXPIRED", "视频已超过 24 小时保存期，请重新渲染");
       }
+
+      // Same-IP idempotency window: if this user + IP already consumed a grant
+      // for this job recently and >30s remains in that window, reuse the grant
+      // without burning another download count or duplicating egress ledger bytes.
+      if (idempotencyWindowMs > 30_000) {
+        const recent = this.db
+          .prepare(
+            `SELECT created_at FROM cloud_download_ledger
+             WHERE job_id = ? AND user_sub = ? AND client_ip = ? AND created_at > ?
+             ORDER BY created_at DESC
+             LIMIT 1`,
+          )
+          .get(jobId, userSub, clientIp, now - (idempotencyWindowMs - 30_000)) as
+          | { created_at: number }
+          | undefined;
+        if (recent && Number.isFinite(recent.created_at)) {
+          return {
+            job: row,
+            remainingDownloads: Math.max(0, row.max_downloads - row.download_count),
+            reusedGrant: true,
+            grantCreatedAt: Number(recent.created_at),
+          };
+        }
+      }
+
       if (row.download_count >= row.max_downloads) {
         throw new CloudDbError(
           429,
@@ -1268,6 +1299,8 @@ export class CloudDb {
       return {
         job: updated,
         remainingDownloads: Math.max(0, updated.max_downloads - updated.download_count),
+        reusedGrant: false,
+        grantCreatedAt: now,
       };
     });
   }
