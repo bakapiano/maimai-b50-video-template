@@ -332,12 +332,28 @@ describe("CloudDb queue, quotas, leases, download limits & EdgeScript signing", 
         t0 + 2,
       );
 
+      // 3 distinct IPs (or outside 30-min same-IP window) consume 3 grants (300 MB total)
       for (let i = 1; i <= 3; i++) {
-        const g = db.consumeDownloadGrant("cj_dl_1", "u_dl", "1.2.3.4", t0 + 10 + i);
+        const g = db.consumeDownloadGrant("cj_dl_1", "u_dl", `1.2.3.${i}`, t0 + 10 + i);
         assert.equal(g.remainingDownloads, 3 - i);
+        assert.equal(g.reusedGrant, false);
       }
+
+      // Same IP within 30-min window reuses grant without consuming count or egress even at 3/3!
+      const reused = db.consumeDownloadGrant("cj_dl_1", "u_dl", "1.2.3.3", t0 + 5 * 60_000);
+      assert.equal(reused.reusedGrant, true);
+      assert.equal(reused.remainingDownloads, 0);
+      assert.equal(reused.job.download_count, 3);
+      assert.equal(reused.grantCreatedAt, t0 + 13);
+      assert.equal(db.getEgressUsage(t0 + 5 * 60_000).dailyBytes, 300 * 1024 * 1024);
+
+      // New IP (or after 30-min window) hits 429 DOWNLOAD_LIMIT
       assert.throws(
-        () => db.consumeDownloadGrant("cj_dl_1", "u_dl", "1.2.3.4", t0 + 20),
+        () => db.consumeDownloadGrant("cj_dl_1", "u_dl", "1.2.3.99", t0 + 20),
+        (err: unknown) => err instanceof CloudDbError && err.status === 429 && err.code === "DOWNLOAD_LIMIT",
+      );
+      assert.throws(
+        () => db.consumeDownloadGrant("cj_dl_1", "u_dl", "1.2.3.3", t0 + 31 * 60_000),
         (err: unknown) => err instanceof CloudDbError && err.status === 429 && err.code === "DOWNLOAD_LIMIT",
       );
 
@@ -392,6 +408,17 @@ describe("CloudDb queue, quotas, leases, download limits & EdgeScript signing", 
     assert.equal(parsed.pathname, "/exports/b50-video/cj_abc.mp4");
     const expectedExp = 1_750_000_000 + 600;
     assert.equal(parsed.searchParams.get("exp"), String(expectedExp));
+
+    // Default TTL is now 30 minutes (1800s), and supports up to 3600s
+    const defaultSigned = signEdgeDownloadUrl({
+      baseUrl: "https://export-cdn.maiscorehub.bakapiano.com/",
+      objectKey: "exports/b50-video/cj_abc.mp4",
+      clientIp: "175.178.13.169",
+      edgeSecret: "secret_edge_hex",
+      aliauthKey: "secret_aliauth_key",
+      nowMs,
+    });
+    assert.equal(defaultSigned.exp, 1_750_000_000 + 1800);
 
     const expectedSig = crypto
       .createHash("md5")

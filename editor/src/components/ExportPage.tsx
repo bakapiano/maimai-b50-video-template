@@ -207,6 +207,57 @@ function getPixelRateFactor(resolution: "1080p" | "720p", fps: number): number {
 type ExportTab = "local" | "github" | "cloud";
 type GhStepNum = 1 | 2 | 3;
 
+const SIGNED_CLOUD_LINKS_STORAGE = "b50_cloud_signed_links_v1";
+
+type SignedCloudLinkRecord = {
+  url: string;
+  expiresAtMs: number;
+  filename: string;
+};
+
+function loadPersistedSignedCloudLinks(): Record<string, SignedCloudLinkRecord> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.sessionStorage.getItem(SIGNED_CLOUD_LINKS_STORAGE);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return {};
+    const now = Date.now();
+    const out: Record<string, SignedCloudLinkRecord> = {};
+    for (const [id, entry] of Object.entries(parsed)) {
+      if (!entry || typeof entry !== "object") continue;
+      const rec = entry as Partial<SignedCloudLinkRecord>;
+      if (
+        typeof rec.url === "string" &&
+        rec.url.startsWith("https://") &&
+        typeof rec.expiresAtMs === "number" &&
+        rec.expiresAtMs - now > 15_000
+      ) {
+        out[id] = {
+          url: rec.url,
+          expiresAtMs: rec.expiresAtMs,
+          filename: typeof rec.filename === "string" && rec.filename ? rec.filename : "b50.mp4",
+        };
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function formatExpiryClock(expiresAtMs: number): string {
+  try {
+    return new Date(expiresAtMs).toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+  } catch {
+    return "";
+  }
+}
+
 export function ExportPage({
   adapter,
   data,
@@ -300,8 +351,24 @@ export function ExportPage({
   const [cloudCancellingId, setCloudCancellingId] = useState<string | null>(null);
   const [cloudDownloadingId, setCloudDownloadingId] = useState<string | null>(null);
   const [signedCloudLinks, setSignedCloudLinks] = useState<
-    Record<string, { url: string; expiresAtMs: number; filename: string }>
-  >({});
+    Record<string, SignedCloudLinkRecord>
+  >(() => loadPersistedSignedCloudLinks());
+  const [expandedLinkJobIds, setExpandedLinkJobIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    try {
+      if (Object.keys(signedCloudLinks).length === 0) {
+        window.sessionStorage.removeItem(SIGNED_CLOUD_LINKS_STORAGE);
+      } else {
+        window.sessionStorage.setItem(
+          SIGNED_CLOUD_LINKS_STORAGE,
+          JSON.stringify(signedCloudLinks),
+        );
+      }
+    } catch {
+      // Ignore storage quota / private mode restrictions
+    }
+  }, [signedCloudLinks]);
 
   useEffect(() => {
     const entries = Object.entries(signedCloudLinks);
@@ -928,7 +995,7 @@ export function ExportPage({
   const handleCopyCloudLink = async (url: string) => {
     try {
       await navigator.clipboard.writeText(url);
-      onNotify("已复制下载链接（10 分钟内有效，仅限当前网络 IP）", "success");
+      onNotify("已复制下载链接（30 分钟内有效，仅限当前网络 IP）", "success");
     } catch {
       onNotify("复制失败，请右键或长按下方直链复制", "error");
     }
@@ -950,7 +1017,7 @@ export function ExportPage({
       const parsedExp = res.expiresAt ? Date.parse(res.expiresAt) : Number.NaN;
       const expiresAtMs = Number.isFinite(parsedExp)
         ? parsedExp
-        : Date.now() + 10 * 60 * 1000;
+        : Date.now() + 30 * 60 * 1000;
       const filename = job.outputFilename || "b50.mp4";
       setSignedCloudLinks((prev) => ({
         ...prev,
@@ -962,13 +1029,18 @@ export function ExportPage({
             ? {
                 ...j,
                 remainingDownloads: res.remainingDownloads,
-                downloadCount: res.downloadCount ?? j.downloadCount + 1,
+                downloadCount: res.downloadCount ?? (res.reused ? j.downloadCount : j.downloadCount + 1),
               }
             : j,
         ),
       );
       triggerAttachmentDownload(res.url);
-      onNotify("已开始下载（如未自动开始，可点击下方直链或复制链接，10 分钟内有效）", "success");
+      onNotify(
+        res.reused
+          ? "已复用 30 分钟内有效下载链接（不重复扣次），如未自动开始可点击下方直链"
+          : "已开始下载（如未自动开始，可点击下方直链或复制链接，30 分钟内有效）",
+        "success",
+      );
     } catch (err) {
       onNotify((err as Error).message || String(err), "error");
     } finally {
@@ -2617,24 +2689,52 @@ export function ExportPage({
                             {activeSignedLink && !expired && (
                               <div
                                 data-testid={`cloud-download-fallback-${job.id}`}
-                                className="flex items-center justify-between gap-2 rounded-md border border-emerald-500/25 bg-background/60 px-2.5 py-1.5 text-[11px]"
+                                className="space-y-1.5 rounded-md border border-emerald-500/25 bg-background/60 px-2.5 py-2 text-[11px]"
                               >
-                                <a
-                                  href={activeSignedLink.url}
-                                  download={activeSignedLink.filename}
-                                  className="inline-flex min-w-0 items-center gap-1 font-medium text-emerald-600 underline underline-offset-2 hover:text-emerald-500 dark:text-emerald-400"
-                                >
-                                  <Download className="h-3 w-3 shrink-0" />
-                                  <span className="truncate">手动点击下载 MP4（直链）</span>
-                                </a>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleCopyCloudLink(activeSignedLink.url)}
-                                  className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-secondary/70 px-2 py-0.5 text-[11px] text-foreground transition hover:bg-secondary"
-                                >
-                                  <Copy className="h-3 w-3" />
-                                  <span>复制链接</span>
-                                </button>
+                                <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+                                  <span className="truncate">
+                                    有效期至 {formatExpiryClock(activeSignedLink.expiresAtMs)}（仅当前网络可用）
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedLinkJobIds((prev) => ({
+                                        ...prev,
+                                        [job.id]: !prev[job.id],
+                                      }))
+                                    }
+                                    className="shrink-0 text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                                  >
+                                    {expandedLinkJobIds[job.id] ? "收起" : "查看链接"}
+                                  </button>
+                                </div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <a
+                                    href={activeSignedLink.url}
+                                    download={activeSignedLink.filename}
+                                    className="inline-flex min-w-0 items-center gap-1 font-medium text-emerald-600 underline underline-offset-2 hover:text-emerald-500 dark:text-emerald-400"
+                                  >
+                                    <Download className="h-3 w-3 shrink-0" />
+                                    <span className="truncate">手动点击下载 MP4（直链）</span>
+                                  </a>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleCopyCloudLink(activeSignedLink.url)}
+                                    className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-secondary/70 px-2 py-0.5 text-[11px] text-foreground transition hover:bg-secondary"
+                                  >
+                                    <Copy className="h-3 w-3" />
+                                    <span>复制链接</span>
+                                  </button>
+                                </div>
+                                {expandedLinkJobIds[job.id] && (
+                                  <input
+                                    type="text"
+                                    readOnly
+                                    value={activeSignedLink.url}
+                                    onFocus={(e) => e.currentTarget.select()}
+                                    className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-[10px] text-muted-foreground focus:outline-none"
+                                  />
+                                )}
                               </div>
                             )}
                           </div>
