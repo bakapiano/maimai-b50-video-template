@@ -304,6 +304,20 @@ function buildSessionCookieHeader(
 export const DEFAULT_DOWNLOAD_URL_TTL_SECONDS = 1800; // 30 minutes
 export const MAX_DOWNLOAD_URL_TTL_SECONDS = 3600; // 60 minutes hard cap
 
+export type InAppBrowserKind = "wechat" | "qq" | null;
+
+/**
+ * Detect WeChat / QQ / TIM / Qzone in-app WebViews from the HTTP User-Agent header.
+ * These WebViews play MP4 attachment links inline instead of saving them.
+ */
+export function detectInAppBrowser(userAgent: string | string[] | undefined): InAppBrowserKind {
+  const ua = Array.isArray(userAgent) ? userAgent.join(" ") : userAgent ?? "";
+  if (!ua) return null;
+  if (/MicroMessenger|wxwork|WeCom/i.test(ua)) return "wechat";
+  if (/(?:\bQQ\/|\bTIM\/|\bQzone\/|\bV1_(?:IPH|AND)_SQ_)/i.test(ua)) return "qq";
+  return null;
+}
+
 /**
  * Pure helper to generate Aliyun CDN EdgeScript IP-bound download URL (and optional Type-A aliauth).
  * EdgeScript checks: md5(uri + '-' + exp + '-' + clientIp + '-' + edgeSecret)
